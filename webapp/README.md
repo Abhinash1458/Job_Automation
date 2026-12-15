@@ -67,7 +67,8 @@ Open <http://localhost:3000>, register, upload a CV, click **Find matches**.
 | GET | `/report` | Career readiness report |
 | GET | `/billing/plans` · `/billing/me` | Plans & current subscription/usage |
 | POST | `/billing/checkout` · `/billing/confirm` · `/billing/webhook` | Razorpay upgrade flow (mock without keys) |
-| GET/PUT | `/schedule` · POST `/schedule/run-now` | Per-user scheduled daily runs (Pro) |
+| GET/PUT | `/daily` · POST `/daily/run` | Daily run: time, roles, cities (Pro when hosted) |
+| GET/POST | `/connections` · `/connections/{site}` | Job-site logins (only on your own PC) |
 
 ## Phase 3 — SaaS operations (done)
 
@@ -80,12 +81,25 @@ Open <http://localhost:3000>, register, upload a CV, click **Find matches**.
 - **Worker queue** ([`services/queue.py`](../backend/app/services/queue.py)): RQ + Redis when `REDIS_URL`
   is set (run `python worker.py`), else an in-process thread. Same job either way.
 - **Per-user scheduled runs** ([`services/scheduler.py`](../backend/app/services/scheduler.py)): an in-app
-  asyncio loop triggers each Pro user's daily match at their chosen UTC hour.
+  asyncio loop triggers each Pro user's daily run at their chosen local time. If the app was asleep then, it runs when it next wakes.
 - **Postgres + Alembic** ([`migrations/`](../backend/migrations)): set `DATABASE_URL` to Postgres and
   run `alembic upgrade head`. SQLite remains the zero-setup dev default.
 - **Deployment**: [`backend/Dockerfile`](../backend/Dockerfile), [`frontend/Dockerfile`](../frontend/Dockerfile),
   [`docker-compose.yml`](../docker-compose.yml) (Postgres + Redis + API + worker + web),
-  [`render.yaml`](../render.yaml) blueprint, and a [`Procfile`](../backend/Procfile).
+  and the single-container setup below.
+
+### Host it free (Render + Neon)
+
+One container ([`Dockerfile`](../Dockerfile), [`site.py`](../backend/app/site.py)) serves the website at `/`
+and the API at `/api`. [`render.yaml`](../render.yaml) describes it to Render.
+
+1. Create a free Postgres database at neon.tech and copy its connection string.
+2. In Render: **New > Blueprint**, pick this repo and the branch that contains `render.yaml`.
+3. Enter `DATABASE_URL` (from Neon), `GROQ_API_KEY`, and `ALLOWED_EMAILS` (who may register;
+   if empty, anyone can sign up and use your key).
+
+The free service sleeps when idle, and job-site logins (Naukri, LinkedIn, Indeed, Foundit,
+Instahyre) and form filling work only when the app runs on your own PC.
 
 ### Run the full stack (Docker)
 

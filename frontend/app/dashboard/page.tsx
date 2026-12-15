@@ -1,246 +1,172 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { motion } from "motion/react";
-import { api, Match, MatchRun } from "@/lib/api";
+import { api, Connections, Daily, Job } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import MatchCard from "@/components/MatchCard";
+import { age, cityOf, isActive, isWorking, needsYou, nextRun } from "@/lib/format";
+import { useApplications } from "@/lib/useApplications";
+import { ApplicationRow } from "@/components/ApplicationsPanel";
+import { Page } from "@/components/Page";
 
-type Profile = { resume_filename: string; data: any } | null;
+const TOP = 4;
 
-const COMPANY_LABELS: Record<string, string> = {
-  any: "All", gcc: "GCC / Captive", product: "Product", startup: "Startup", service: "Service-based",
-};
-const JOB_LABELS: Record<string, string> = {
-  any: "Any type", full_time: "Full-time", contract: "Contract", remote: "Remote",
-};
-
-export default function Dashboard() {
+// The first page anyone sees. It opens without an account; signing in is asked
+// for only when a visitor uses something.
+export default function DashboardPage() {
   const { user, loading } = useAuth();
-  const router = useRouter();
+  if (loading) return <p className="p-8 text-muted">Loading…</p>;
+  return user ? <Mine name={user.full_name} /> : <Visitor />;
+}
 
-  const [profile, setProfile] = useState<Profile>(null);
-  const [uploading, setUploading] = useState(false);
-  const [run, setRun] = useState<MatchRun | null>(null);
-  const [matches, setMatches] = useState<Match[]>([]);
+function Visitor() {
+  return (
+    <Page title="Find jobs that fit your CV" sub="Get matched jobs every morning, with each application prepared for you to submit.">
+      <div className="mt-5 flex flex-wrap gap-2">
+        <Link href="/register" className="btn btn-primary">Create an account</Link>
+        <Link href="/login" className="btn btn-quiet">Sign in</Link>
+      </div>
+      <Counts fresh={0} saved={0} waiting={0} applied={0} />
+      <Steps cv={false} jobs={false} sites={false} daily={false} />
+      <Block title="Top matches"><p className="text-muted">Your best matches will show here, with a score for each.</p></Block>
+      <Block title="Applications"><p className="text-muted">Applications you prepare will wait here until you submit them.</p></Block>
+    </Page>
+  );
+}
+
+function Mine({ name }: { name: string }) {
+  const apps = useApplications();
+  const [hasCv, setHasCv] = useState<boolean | null>(null);
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [daily, setDaily] = useState<Daily | null>(null);
+  const [sites, setSites] = useState<Connections | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [limitHit, setLimitHit] = useState(false);
-  const [searched, setSearched] = useState(false);
 
-  const [companyTypes, setCompanyTypes] = useState<string[]>(["any", "gcc", "product", "startup", "service"]);
-  const [jobTypes, setJobTypes] = useState<string[]>(["any", "full_time", "contract", "remote"]);
-  const [role, setRole] = useState("");
-  const [location, setLocation] = useState("Bangalore");
-  const [companyType, setCompanyType] = useState("gcc");
-  const [jobType, setJobType] = useState("any");
-
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  useEffect(() => { if (!loading && !user) router.replace("/login"); }, [loading, user, router]);
-
+  const load = useCallback(() => api.jobs().then(setJobs).catch((e) => setError(e.message)), []);
+  const states = (apps.items || []).map((a) => `${a.id}${a.state}`).join();
+  useEffect(() => { load(); }, [load, states]);
   useEffect(() => {
-    if (!user) return;
-    api.getProfile().then((p) => {
-      setProfile(p);
-      if (p?.data?.headline) setRole(p.data.headline.split(/[|,]/)[0].trim());
-    }).catch(() => {});
-    api.matchOptions().then((o) => { setCompanyTypes(o.company_types); setJobTypes(o.job_types); }).catch(() => {});
-    api.latestRun().then((r: MatchRun | null) => {
-      if (r) {
-        setRun(r);
-        if (r.status === "done") { setSearched(true); api.runResults(r.id).then(setMatches); }
-        else if (r.status === "running" || r.status === "pending") { setSearched(true); startPolling(r.id); }
-      }
-    }).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
-
-  const startPolling = useCallback((runId: number) => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    pollRef.current = setInterval(async () => {
-      const r: MatchRun = await api.getRun(runId);
-      setRun(r);
-      if (r.status === "done") { if (pollRef.current) clearInterval(pollRef.current); setMatches(await api.runResults(runId)); }
-      else if (r.status === "error") { if (pollRef.current) clearInterval(pollRef.current); setError(r.error || "Search failed."); }
-    }, 2000);
+    api.getProfile().then((p) => setHasCv(!!p)).catch(() => {});
+    api.daily().then(setDaily).catch(() => {});
+    api.connections().then(setSites).catch(() => {});
   }, []);
 
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
+  const all = jobs || [];
+  const fresh = all.filter((j) => j.status === "new" && !isActive(j.application_state));
+  const top = all.filter((j) => (j.status === "new" || j.status === "approved") && !isActive(j.application_state)).slice(0, TOP);
+  const open = (apps.items || []).filter((a) => needsYou(a.state) || isWorking(a.state));
+  const waiting = open.filter((a) => needsYou(a.state)).length;
+  const connected = !!sites?.items.some((s) => s.state !== "none" && s.state !== "connecting");
+  const ready = hasCv !== null && jobs && daily && sites;
+  const setUp = hasCv && all.length > 0 && connected && daily?.enabled;
 
-  async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true); setError("");
-    try {
-      const p = await api.uploadCV(file);
-      setProfile(p);
-      if (p?.data?.headline) setRole(p.data.headline.split(/[|,]/)[0].trim());
-    } catch (err) { setError((err as Error).message); }
-    finally { setUploading(false); }
+  // First thing for a newcomer; below the jobs once there are some.
+  const steps = ready && !setUp && <Steps cv={!!hasCv} jobs={all.length > 0} sites={connected} daily={daily.enabled} />;
+
+  async function prepareTop() {
+    setBusy(true); setError("");
+    try { await api.apply(top.map((j) => j.id)); await apps.reload(); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-
-  async function search() {
-    setError(""); setLimitHit(false); setMatches([]); setSearched(true);
-    const keywords = role.split(",").map((k) => k.trim()).filter(Boolean);
-    try {
-      const r: MatchRun = await api.startRun({
-        company_type: companyType, job_type: jobType,
-        keywords: keywords.length ? keywords : undefined,
-        location: location.trim() || undefined,
-      });
-      setRun(r); startPolling(r.id);
-    } catch (err) {
-      const msg = (err as Error).message;
-      setError(msg);
-      if (/limit reached|Upgrade/i.test(msg)) setLimitHit(true);
-    }
-  }
-
-  if (loading || !user) return <div className="mx-auto max-w-5xl px-4 py-10 text-sm text-muted">Loading…</div>;
-
-  const running = run?.status === "running" || run?.status === "pending";
 
   return (
-    <main className="mx-auto max-w-5xl px-4 pb-16">
+    <Page title={waiting ? `${waiting} application${waiting > 1 ? "s" : ""} ready for you to submit` : `Hello${name ? `, ${name.split(" ")[0]}` : ""}`}
+      sub={daily && (daily.next_run ? <>Next run {nextRun(daily.next_run, daily.timezone)}. <Link href="/daily" className="link">Change</Link></> : "Here's your job search today.")}>
+      {(error || apps.error) && <p role="alert" className="alert mt-5">{error || apps.error}</p>}
+      <Counts fresh={fresh.length} saved={all.filter((j) => j.status === "approved").length} waiting={waiting}
+        applied={all.filter((j) => j.status === "applied").length} />
+      {all.length === 0 && steps}
 
-      <div className="mb-6">
-        <div className="eyebrow mb-1">Search</div>
-        <h1 className="font-display text-[28px] font-bold leading-tight">Roles matched to your CV</h1>
-        <p className="mt-1 text-sm text-muted">Search live openings — ranked by how well they fit you.</p>
-      </div>
-
-      {/* CV status bar */}
-      <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-        {profile ? (
-          <>
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-strong/15 text-[11px] text-strong">✓</span>
-              <span className="truncate font-medium text-text">{profile.resume_filename}</span>
-              {profile.data?.headline && <span className="hidden truncate text-muted sm:inline">· {profile.data.headline}</span>}
-            </div>
-            <label className="cursor-pointer text-sm text-brand hover:underline">
-              Replace CV
-              <input type="file" accept=".pdf,.docx,.doc,.txt,.md" onChange={onUpload} className="hidden" />
-            </label>
-          </>
-        ) : (
-          <>
-            <span className="text-sm text-muted">Upload your CV so we can score every role against it.</span>
-            <label className="btn btn-primary btn-sm cursor-pointer">
-              {uploading ? "Parsing…" : "Upload CV"}
-              <input type="file" accept=".pdf,.docx,.doc,.txt,.md" onChange={onUpload} className="hidden" />
-            </label>
-          </>
-        )}
-      </div>
-
-      {error && (
-        <div className="mb-4 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">
-          {error}{limitHit && <>{" "}<Link href="/pricing" className="font-medium underline">Upgrade to Pro →</Link></>}
-        </div>
+      {open.length > 0 && (
+        <Block title="Applications" action={<Link href="/applications" className="link">See all</Link>}>
+          <ul className="border-t">
+            {open.slice(0, 5).map((a) => <ApplicationRow key={a.id} a={a} canOpen={apps.canOpen} onChanged={apps.reload} onOpened={apps.onOpened} />)}
+          </ul>
+        </Block>
       )}
 
-      {/* Search bar */}
-      <div className="card mb-8 p-5">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="flex-1">
-            <div className="label">Role</div>
-            <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="AI Engineer, ML Engineer"
-              className="input" onKeyDown={(e) => e.key === "Enter" && profile && !running && search()} />
-          </div>
-          <div className="sm:w-52">
-            <div className="label">Location</div>
-            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Bangalore" className="input" />
-          </div>
-          <div className="flex items-end">
-            <button onClick={search} disabled={!profile || running} className="btn btn-primary h-[42px] w-full sm:w-auto">
-              {running ? "Searching…" : "Search jobs"}
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-          <FilterRow label="Company" opts={companyTypes} labels={COMPANY_LABELS} value={companyType} onChange={setCompanyType} />
-          <FilterRow label="Engagement" opts={jobTypes} labels={JOB_LABELS} value={jobType} onChange={setJobType} />
-        </div>
-      </div>
-
-      {/* Results */}
-      {running && matches.length === 0 && <ResultsSkeleton />}
-
-      {searched && !running && matches.length === 0 && (
-        <div className="card p-10 text-center text-sm text-muted">
-          No roles matched this search. Try a broader role, a different company type, or “All”.
-        </div>
-      )}
-
-      {matches.length > 0 && (
-        <>
-          <div className="mb-4 flex items-baseline justify-between">
-            <h2 className="font-display text-lg font-semibold">
-              {matches.length} <span className="text-muted">roles</span>
-            </h2>
-            <span className="font-mono text-xs text-muted">
-              {COMPANY_LABELS[companyType]} · {run?.location}
-            </span>
-          </div>
-          <motion.div
-            className="grid grid-cols-1 gap-4 lg:grid-cols-2"
-            initial="hidden" animate="show"
-            variants={{ hidden: {}, show: { transition: { staggerChildren: 0.04 } } }}
-          >
-            {matches.map((m, i) => (
-              <motion.div key={m.id} variants={{ hidden: { opacity: 0, y: 14 }, show: { opacity: 1, y: 0 } }}>
-                <MatchCard match={m} rank={i + 1} />
-              </motion.div>
+      <Block title="Top matches" action={top.length > 0 && (
+        <span className="flex items-center gap-4">
+          <Link href="/jobs" className="link">See all</Link>
+          {top.length > 1 && <button onClick={prepareTop} disabled={busy} className="btn btn-quiet btn-sm">{busy ? "Starting…" : `Prepare all ${top.length}`}</button>}
+        </span>
+      )}>
+        {top.length > 0 ? (
+          <ul className="border-t">
+            {top.map((j) => (
+              <li key={j.id}>
+                <Link href={`/jobs?job=${j.id}`} className="grid grid-cols-[1fr_auto] gap-x-4 border-b py-3 hover:bg-hover">
+                  <span className="font-semibold">{j.title}</span>
+                  <span className={`font-bold tabular-nums ${j.score >= 70 ? "text-brand" : "text-muted"}`}>{j.score}%</span>
+                  <span className="col-span-2 text-sm text-muted">
+                    {[j.company, cityOf(j.location), age(j.days_old), j.status === "approved" && "Saved"].filter(Boolean).join(" · ")}
+                  </span>
+                </Link>
+              </li>
             ))}
-          </motion.div>
-        </>
-      )}
-
-      {!searched && !running && (
-        <div className="card p-10 text-center">
-          <p className="text-sm text-muted">
-            {profile ? "Set your filters and hit Search jobs." : "Upload your CV above, then search."}
-          </p>
-        </div>
-      )}
-    </main>
+          </ul>
+        ) : jobs && <p className="text-muted">{all.length ? "You've dealt with every job found so far." : "Your best matches will show here, with a score for each."}</p>}
+      </Block>
+      {all.length > 0 && steps}
+    </Page>
   );
 }
 
-function FilterRow({
-  label, opts, labels, value, onChange,
-}: {
-  label: string; opts: string[]; labels: Record<string, string>; value: string; onChange: (v: string) => void;
-}) {
+function Counts({ fresh, saved, waiting, applied }: { fresh: number; saved: number; waiting: number; applied: number }) {
+  const items = [
+    ["New jobs", fresh, "/jobs"], ["Saved", saved, "/jobs?view=saved"], ["Need you", waiting, "/applications"], ["Applied", applied, "/jobs?view=applied"],
+  ] as const;
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-xs font-medium text-faint">{label}</span>
-      {opts.map((o) => (
-        <button key={o} onClick={() => onChange(o)}
-          className={`btn btn-sm ${value === o ? "btn-primary" : "btn-ghost"}`}>
-          {labels[o] || o}
-        </button>
+    <ul className="mt-7 grid grid-cols-2 border-y sm:grid-cols-4 sm:divide-x">
+      {items.map(([label, n, href]) => (
+        <li key={label}>
+          <Link href={href} className="block px-4 py-4 hover:bg-hover">
+            <span className="block text-2xl font-bold leading-tight tabular-nums">{n}</span>
+            <span className="text-muted">{label}</span>
+          </Link>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
-function ResultsSkeleton() {
+// In the order they depend on each other: jobs need a CV, runs need both.
+function Steps({ cv, jobs, sites, daily }: { cv: boolean; jobs: boolean; sites: boolean; daily: boolean }) {
+  const steps = [
+    { done: cv, title: "Upload your CV", why: "Every job is scored against it.", go: "Upload CV", href: "/cv" },
+    { done: jobs, title: "Find your first jobs", why: "Choose a role and city, then search.", go: "Find jobs", href: "/jobs?find=1" },
+    { done: sites, title: "Connect your job sites", why: "Naukri, LinkedIn, Indeed, Foundit or Instahyre, with your own accounts.", go: "Connect", href: "/daily" },
+    { done: daily, title: "Turn on the daily run", why: "New jobs every morning at 8:00, or a time you pick.", go: "Turn on", href: "/daily#time" },
+  ];
+  const next = steps.findIndex((s) => !s.done);
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="card flex gap-4 p-5">
-          <div className="skeleton h-14 w-14 rounded-full" />
-          <div className="flex-1 space-y-2">
-            <div className="skeleton h-4 w-2/3" />
-            <div className="skeleton h-3 w-1/3" />
-            <div className="skeleton h-3 w-5/6" />
-          </div>
-        </div>
-      ))}
-    </div>
+    <Block title="Get set up">
+      <ol className="border-t">
+        {steps.map((s, i) => (
+          <li key={s.title} className="flex items-center gap-4 border-b py-3.5">
+            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-semibold ${s.done ? "bg-brand text-white" : "bg-side"}`}>
+              {s.done ? <><span aria-hidden>✓</span><span className="sr-only">Done</span></> : i + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">{s.title}</span>
+              <span className="block text-sm text-muted">{s.why}</span>
+            </span>
+            {!s.done && <Link href={s.href} className={`btn btn-sm ${i === next ? "btn-primary" : "btn-quiet"}`}>{s.go}</Link>}
+          </li>
+        ))}
+      </ol>
+    </Block>
+  );
+}
+
+function Block({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="mt-9">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
   );
 }

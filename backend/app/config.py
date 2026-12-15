@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent      # .../backend
@@ -38,7 +39,31 @@ class Settings(BaseSettings):
     # Per-user scheduled daily runs. The in-app scheduler wakes every
     # scheduler_interval_minutes and triggers any user whose opt-in hour is due.
     scheduler_enabled: bool = True
-    scheduler_interval_minutes: int = 15
+    scheduler_interval_minutes: int = 1
+
+    # Set true only when the API runs on the user's own PC. Enables features that
+    # open a visible browser on this machine (pre-filled applications) and the
+    # logged-in job portals. Must stay false on a hosted server.
+    local_mode: bool = False
+
+    # Comma-separated emails that may create an account. Empty = anyone can.
+    allowed_emails: str = ""
+
+    # The built website, when this server hosts it too (app/site.py).
+    site_dir: str = ""
+
+    @field_validator("database_url")
+    @classmethod
+    def _postgres_driver(cls, url: str) -> str:
+        """Hosts hand out postgres:// addresses; SQLAlchemy needs the driver named."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
+
+    @property
+    def allowed_email_list(self) -> list[str]:
+        return [e.strip().lower() for e in self.allowed_emails.split(",") if e.strip()]
 
     @property
     def billing_mock(self) -> bool:

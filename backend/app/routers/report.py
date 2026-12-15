@@ -15,8 +15,11 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
 from ..database import get_db
-from ..models import Match, Profile, User
+from ..models import Profile, User
 from ..schemas import CareerReport, ReportSkillBar
+from ..services import applications, posting
+
+from src.textclean import plain  # noqa: E402  (path set up by the services)
 
 router = APIRouter(prefix="/report", tags=["report"])
 
@@ -46,7 +49,7 @@ def career_report(user: User = Depends(get_current_user), db: Session = Depends(
     skills = [s for s in p.get("skills", []) if s]
     certs = [c for c in p.get("certifications", []) if c]
 
-    matches = db.scalars(select(Match).where(Match.user_id == user.id)).all()
+    matches = applications.unique_matches(db, user.id)
     scores = [m.score for m in matches]
     avg_score = _clamp(sum(scores) / len(scores)) if scores else 0
     strong = sum(1 for s in scores if s >= 85)
@@ -64,12 +67,12 @@ def career_report(user: User = Depends(get_current_user), db: Session = Depends(
     ]
     readiness = _clamp(0.30 * exp_bar + 0.25 * skill_bar + 0.15 * cert_bar + 0.30 * market_bar)
 
-    # Aggregate the gaps flagged across scored jobs.
+    # Skills that postings name and the CV doesn't, most often asked for first.
+    cv_text = f"{profile_row.data} {profile_row.full_cv}"
     gap_counter: Counter[str] = Counter()
     for m in matches:
-        for g in json.loads(m.missing or "[]"):
-            gap_counter[g] += 1
-    focus = [g for g, _ in gap_counter.most_common(6)]
+        gap_counter.update(posting.skills(f"{m.title}\n{plain(m.description or '')}", cv_text)[1])
+    focus = [f"{g} ({n} job{'s' if n > 1 else ''})" for g, n in gap_counter.most_common(6)]
 
     company_counter = Counter(m.company for m in matches if m.company)
     top_companies = [c for c, _ in company_counter.most_common(6)]

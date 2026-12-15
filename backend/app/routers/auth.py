@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import create_access_token, get_current_user, hash_password, verify_password
+from ..config import settings
 from ..database import get_db
 from ..models import User
 from ..schemas import Token, UserCreate, UserOut
@@ -16,6 +17,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, db: Session = Depends(get_db)) -> Token:
+    if settings.allowed_email_list and payload.email.lower() not in settings.allowed_email_list:
+        raise HTTPException(status_code=403, detail="This app is private. Ask its owner to add your email.")
     exists = db.scalar(select(User).where(User.email == payload.email.lower()))
     if exists:
         raise HTTPException(status_code=409, detail="Email already registered")

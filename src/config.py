@@ -49,7 +49,7 @@ LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or _detect_provider
 
 # Per-provider default model (override with LLM_MODEL in .env).
 _DEFAULT_MODELS = {
-    "groq": "llama-3.3-70b-versatile",
+    "groq": "openai/gpt-oss-120b",
     "anthropic": "claude-opus-4-8",
     "xai": "grok-2-latest",
     "openai": "gpt-4o",
@@ -57,7 +57,7 @@ _DEFAULT_MODELS = {
 LLM_MODEL = (
     os.getenv("LLM_MODEL", "").strip()
     or os.getenv("CLAUDE_MODEL", "").strip()
-    or _DEFAULT_MODELS.get(LLM_PROVIDER, "llama-3.3-70b-versatile")
+    or _DEFAULT_MODELS.get(LLM_PROVIDER, "openai/gpt-oss-120b")
 )
 # If the user left CLAUDE_MODEL=claude-opus-4-8 but the key isn't Anthropic,
 # fall back to the provider default so we don't send a Claude id to Groq.
@@ -81,9 +81,14 @@ JOB_LOCATIONS = _split(JOB_LOCATION) or ["India"]
 JOB_REMOTE = os.getenv("JOB_REMOTE", "true").strip().lower() in ("1", "true", "yes")
 MATCH_THRESHOLD = int(os.getenv("MATCH_THRESHOLD", "70"))
 MAX_JOBS_PER_RUN = int(os.getenv("MAX_JOBS_PER_RUN", "25"))
+# Company boards fetched at once. Lower it where memory is tight.
+SCRAPE_WORKERS = int(os.getenv("SCRAPE_WORKERS", "24"))
 # How many top matches to also write a full tailored cover-letter packet for.
 # 0 keeps the daily run cheap (scoring only) — good for free LLM tiers.
 TAILOR_TOP = int(os.getenv("TAILOR_TOP", "0"))
+
+# Logged-in portal scraping (src/scrapers/portals.py). Local runs only.
+PORTALS_ENABLED = os.getenv("PORTALS_ENABLED", "false").strip().lower() in ("1", "true", "yes")
 
 # --- Applicant contact ---
 FULL_NAME = os.getenv("FULL_NAME", "").strip()

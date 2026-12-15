@@ -1,69 +1,88 @@
-"""Per-user scheduled daily match runs.
+"""Daily runs at each user's chosen local time.
 
-An in-app asyncio loop (started on FastAPI startup) wakes every
-`scheduler_interval_minutes` and triggers a run for each Pro user whose opt-in
-hour has arrived and who hasn't run yet today. No external cron/Celery-beat
-needed for dev; in production the same `run_due_scheduled` can be called by a
-cron/worker instead.
+An in-app asyncio loop (started on FastAPI startup) checks every
+`scheduler_interval_minutes`. If the app wasn't running at the chosen time, the
+run starts as soon as it is, once per local day.
 """
 from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
 
 from ..config import settings
-from ..database import SessionLocal
-from ..models import MatchRun, Profile, User
-from ..plans import get_plan
-from . import pipeline
+from ..database import SessionLocal, get_or_create
+from ..models import DailyConfig, MatchRun, Profile, User
+from . import pipeline, usage
 from .queue import enqueue_match_run
 
 
-def _today() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+def get_config(db, user_id: int) -> DailyConfig:
+    return get_or_create(db, DailyConfig, user_id)
+
+
+def local_now(c: DailyConfig) -> datetime:
+    return datetime.now(timezone.utc).astimezone(ZoneInfo(c.timezone))
+
+
+def is_due(c: DailyConfig, now: datetime) -> bool:
+    """HH:MM strings compare correctly as text."""
+    return c.enabled and c.last_date != now.date().isoformat() and now.strftime("%H:%M") >= c.run_at
+
+
+def next_run(c: DailyConfig) -> str:
+    """Local "YYYY-MM-DD HH:MM" of the next run, or "" when switched off."""
+    if not c.enabled:
+        return ""
+    now = local_now(c)
+    day = now.date()
+    if c.last_date == day.isoformat():
+        day += timedelta(days=1)
+    return f"{day.isoformat()} {c.run_at}"
+
+
+def active_run(db, user_id: int) -> MatchRun | None:
+    return db.scalar(select(MatchRun).where(
+        MatchRun.user_id == user_id, MatchRun.kind == "daily",
+        MatchRun.status.in_(("pending", "running"))))
 
 
 def start_run_for_user(db, user: User) -> MatchRun | None:
-    """Build + enqueue a match run for a user. Returns the run, or None if no profile."""
-    profile_row = db.query(Profile).filter(Profile.user_id == user.id).one_or_none()
+    """Build + enqueue a daily run. Returns the run, or None if there's no CV."""
+    profile_row = db.scalar(select(Profile).where(Profile.user_id == user.id))
     if profile_row is None:
         return None
     profile = json.loads(profile_row.data or "{}")
 
     from src import config as src_config
 
-    keywords = pipeline.default_keywords(profile)
-    location = src_config.JOB_LOCATIONS[0]
-    limit = src_config.MAX_JOBS_PER_RUN
-
-    run = MatchRun(user_id=user.id, keywords=", ".join(keywords), location=location,
-                   status="pending")
+    c = get_config(db, user.id)
+    keywords = [r.strip() for r in c.roles.split(",") if r.strip()] or pipeline.default_keywords(profile)
+    run = MatchRun(user_id=user.id, keywords=", ".join(keywords)[:500], location=c.cities,
+                   status="pending", kind="daily")
     db.add(run)
     db.commit()
     db.refresh(run)
-    enqueue_match_run(run.id, profile, keywords, location, limit, "gcc")
+    enqueue_match_run(run.id, profile, keywords, c.cities, src_config.MAX_JOBS_PER_RUN * 2,
+                      c.company_type, c.job_type)
     return run
 
 
 def run_due_scheduled() -> int:
-    """Trigger runs for all users whose scheduled hour is due today. Returns count."""
+    """Start runs for everyone whose time has come today. Returns the count."""
     db = SessionLocal()
     triggered = 0
     try:
-        now = datetime.now(timezone.utc)
-        today = _today()
-        users = db.query(User).filter(User.schedule_enabled.is_(True)).all()
-        for user in users:
-            if not get_plan(user.plan).scheduling:
+        for c in db.scalars(select(DailyConfig).where(DailyConfig.enabled.is_(True))).all():
+            user = db.get(User, c.user_id)
+            now = local_now(c)
+            if not is_due(c, now) or not usage.can_schedule(user.plan) or active_run(db, user.id):
                 continue
-            if user.last_scheduled_date == today:
-                continue
-            if now.hour < user.schedule_hour_utc:
-                continue
-            run = start_run_for_user(db, user)
-            if run is not None:
-                user.last_scheduled_date = today
+            if start_run_for_user(db, user) is not None:
+                c.last_date = now.date().isoformat()
                 db.commit()
                 triggered += 1
     finally:

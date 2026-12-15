@@ -9,10 +9,13 @@ from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
 from ..database import get_db
-from ..models import Match, MatchRun, Profile, User
+from ..models import Application, Match, MatchRun, Profile, User
 from ..schemas import MatchDetail, MatchOut, MatchRunOut, RunRequest, SegmentOptions
-from ..services import pipeline, usage
+from ..services import applications, pipeline, posting, usage
 from ..services.queue import enqueue_match_run
+from .applications import _job
+
+from src.textclean import plain  # noqa: E402  (path set up by the services)
 
 router = APIRouter(prefix="/matches", tags=["matches"])
 
@@ -33,12 +36,13 @@ def _match_to_out(m: Match) -> MatchOut:
     )
 
 
-def _match_to_detail(m: Match) -> MatchDetail:
+def _match_to_detail(m: Match, db: Session) -> MatchDetail:
+    state = db.scalar(select(Application.state).where(Application.match_id == m.id))
+    profile = db.scalar(select(Profile).where(Profile.user_id == m.user_id))
+    text = plain(m.description or "")
+    both, job_only = posting.skills(f"{m.title}\n{text}", f"{profile.data} {profile.full_cv}" if profile else "")
     return MatchDetail(
-        id=m.id, url=m.url, title=m.title, company=m.company, location=m.location,
-        source=m.source, score=m.score, verdict=m.verdict,
-        reasons=json.loads(m.reasons or "[]"), missing=json.loads(m.missing or "[]"),
-        status=m.status, description=m.description or "",
+        **_job(m, state).model_dump(), description=text, skills_both=both, skills_job=job_only,
         breakdown=json.loads(m.breakdown or "[]"),
         cover_letter=m.cover_letter or "", pitch=m.pitch or "",
         answers=json.loads(m.answers or "[]"),
@@ -96,7 +100,8 @@ def list_matches(
 @router.get("/runs/latest", response_model=MatchRunOut | None)
 def latest_run(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.scalar(
-        select(MatchRun).where(MatchRun.user_id == user.id).order_by(MatchRun.id.desc())
+        select(MatchRun).where(MatchRun.user_id == user.id, MatchRun.status != "manual")
+        .order_by(MatchRun.id.desc())
     )
 
 
@@ -121,7 +126,7 @@ def run_results(run_id: int, user: User = Depends(get_current_user), db: Session
 
 @router.get("/{match_id}", response_model=MatchDetail)
 def get_match(match_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _match_to_detail(_owned(match_id, user, db))
+    return _match_to_detail(_owned(match_id, user, db), db)
 
 
 @router.post("/{match_id}/tailor", response_model=MatchDetail)
@@ -131,23 +136,12 @@ def tailor_match(match_id: int, user: User = Depends(get_current_user), db: Sess
         raise HTTPException(status_code=503, detail="No LLM API key configured on the server.")
     usage.enforce_tailor_limit(db, user)  # 402 if over the plan's daily quota
     m = _owned(match_id, user, db)
-    profile_row = db.scalar(select(Profile).where(Profile.user_id == user.id))
-    profile = json.loads(profile_row.data if profile_row else "{}")
-    contact = {
-        "full_name": profile.get("full_name", user.full_name),
-        "email": user.email,
-    }
-    job = {"title": m.title, "company": m.company, "location": m.location, "description": m.description}
     try:
-        packet = pipeline.tailor_packet(profile, job, contact)
+        applications.write_packet(db, user, m)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"Tailoring failed: {exc}")
-    m.cover_letter = packet.get("cover_letter", "")
-    m.pitch = packet.get("pitch", "")
-    m.answers = json.dumps(packet.get("answers", []))
-    db.commit()
     db.refresh(m)
-    return _match_to_detail(m)
+    return _match_to_detail(m, db)
 
 
 @router.patch("/{match_id}", response_model=MatchOut)
@@ -161,6 +155,7 @@ def update_match(
         raise HTTPException(status_code=400, detail=f"status must be one of {_ALLOWED_STATUS}")
     m = _owned(match_id, user, db)
     m.status = status
+    applications.sync_from_match(db, m)
     db.commit()
     db.refresh(m)
     return _match_to_out(m)

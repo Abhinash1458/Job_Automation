@@ -88,6 +88,13 @@ class MatchDetail(MatchOut):
     cover_letter: str = ""
     pitch: str = ""
     answers: list[QA] = []
+    days_old: int | None = None
+    workplace: str = ""
+    years_required: float | None = None
+    company_kind: str = "unknown"
+    application_state: str | None = None
+    skills_both: list[str] = []   # named in the posting and on the CV
+    skills_job: list[str] = []    # named in the posting only
 
 
 class RunRequest(BaseModel):
@@ -170,15 +177,3 @@ class ConfirmRequest(BaseModel):
     order_id: str
     payment_id: str = "mock_payment"
     signature: str = "mock_signature"
-
-
-class ScheduleOut(BaseModel):
-    enabled: bool
-    hour_utc: int
-    last_run_date: str
-    scheduling_allowed: bool
-
-
-class ScheduleUpdate(BaseModel):
-    enabled: bool
-    hour_utc: int = Field(ge=0, le=23)

@@ -1,6 +1,6 @@
 "use client";
 import { createContext, useContext, useEffect, useState } from "react";
-import { api, clearToken, getToken, setToken } from "./api";
+import { api, ApiError, clearToken, getToken, setToken } from "./api";
 
 type User = { id: number; email: string; full_name: string };
 type AuthCtx = {
@@ -25,7 +25,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     api
       .me()
       .then(setUser)
-      .catch(() => clearToken())
+      // Only a rejected token signs you out; a dropped connection shouldn't.
+      .catch((e) => { if (e instanceof ApiError && e.status === 401) clearToken(); })
       .finally(() => setLoading(false));
   }, []);
 
@@ -41,7 +42,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
   function logout() {
     clearToken();
-    setUser(null);
+    // A full load, so nothing of this user's stays in memory.
+    window.location.assign("/dashboard");
   }
 
   return (

@@ -19,3 +19,4 @@ rq                         # optional: RQ worker for background match runs
 # Postgres driver — OPTIONAL. SQLite works out of the box.
 # Install only when you point DATABASE_URL at Postgres:
 #   pip install "psycopg[binary]"   (then use postgresql+psycopg://... in DATABASE_URL)
+tzdata                     # time zones for daily runs (Windows has none built in)

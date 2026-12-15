@@ -21,8 +21,8 @@ from . import config, resume_parser, tracker
 PROFILE_DIR = config.DATA_DIR / ".browser"
 
 # input hints -> value, matched loosely against name/id/placeholder/aria-label
-def _field_map() -> dict[str, str]:
-    c = config.applicant_contact()
+def _field_map(contact: dict | None = None) -> dict[str, str]:
+    c = contact or config.applicant_contact()
     return {
         "first name": c["full_name"].split(" ")[0] if c["full_name"] else "",
         "last name": c["full_name"].split(" ")[-1] if c["full_name"] else "",
@@ -38,19 +38,26 @@ def _field_map() -> dict[str, str]:
     }
 
 
-def _prefill(page, resume_path) -> int:
+def _selector(hint: str) -> str:
+    """CSS for inputs matching a hint. A bare "name" must match exactly, otherwise
+    it would also fill "company name", "username" and similar fields."""
+    attrs = ("name", "id", "placeholder", "aria-label")
+    if hint == "name":
+        return ", ".join(f'input[{a}="name" i]:visible' for a in attrs)
+    # forms write "first name" as first_name, first-name or firstName
+    variants = dict.fromkeys(hint.replace(" ", sep) for sep in (" ", "_", "-", ""))
+    return ", ".join(f'input[{a}*="{v}" i]:visible' for v in variants for a in attrs)
+
+
+def _prefill(page, resume_path, contact: dict | None = None) -> int:
     """Best-effort fill of visible text inputs + resume upload. Returns #fields filled."""
-    fields = _field_map()
+    fields = _field_map(contact)
     filled = 0
     for hint, value in fields.items():
         if not value:
             continue
-        # match common attributes containing the hint
-        selector = ", ".join(
-            f'input[{a}*="{hint}" i]:visible' for a in ("name", "id", "placeholder", "aria-label")
-        )
         try:
-            el = page.locator(selector).first
+            el = page.locator(_selector(hint)).first
             if el.count() and not (el.input_value() or "").strip():
                 el.fill(value, timeout=1500)
                 filled += 1

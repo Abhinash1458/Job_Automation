@@ -23,6 +23,7 @@ data/applications/*
 !data/applications/.gitkeep
 data/logs/
 data/.browser/
+data/.browser_portals/
 
 # Personal data — MUST stay out of the (public) repo.
 # profile.json is provided to CI via the PROFILE_JSON GitHub Secret instead.
@@ -35,9 +36,11 @@ data/reports/*
 
 # --- SaaS webapp (Phase 1) ---
 backend/.env
-backend/jobhunt.db
+backend/jobhunt.db*
 backend/uploads/
 frontend/.env.local
 frontend/node_modules/
 frontend/.next/
 next-env.d.ts
+frontend/out/
+frontend/*.tsbuildinfo

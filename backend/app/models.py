@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -26,11 +26,6 @@ class User(Base):
     plan: Mapped[str] = mapped_column(String(20), default="free")  # free | pro
     plan_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     plan_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    # --- Phase 3: per-user scheduled daily run ---
-    schedule_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    schedule_hour_utc: Mapped[int] = mapped_column(Integer, default=1)  # 0-23
-    last_scheduled_date: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD
 
     profile: Mapped["Profile | None"] = relationship(
         back_populates="user", uselist=False, cascade="all, delete-orphan"
@@ -70,7 +65,11 @@ class Profile(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
     resume_filename: Mapped[str] = mapped_column(String(255), default="")
     resume_path: Mapped[str] = mapped_column(String(1024), default="")
+    # The file itself. Free hosts wipe the disk, so the copy at resume_path may be gone.
+    resume_file: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
     data: Mapped[str] = mapped_column(Text, default="{}")  # JSON string of parsed profile
+    # JSON: complete, word-for-word copy of the CV (cv_tailor), made when first needed.
+    full_cv: Mapped[str] = mapped_column(Text, default="", server_default="")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -91,6 +90,8 @@ class MatchRun(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     scored: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(10), default="search", server_default="search")  # search|daily
+    new_jobs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # not seen before
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -124,6 +125,82 @@ class Match(Base):
     cover_letter: Mapped[str] = mapped_column(Text, default="")
     pitch: Mapped[str] = mapped_column(Text, default="")
     answers: Mapped[str] = mapped_column(Text, default="[]")   # JSON: [{question, answer}]
+    cv: Mapped[str] = mapped_column(Text, default="", server_default="")  # JSON: cv_tailor record
+    packet_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    posted: Mapped[str] = mapped_column(String(60), default="", server_default="")  # as the source gave it
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
     run: Mapped["MatchRun"] = relationship(back_populates="matches")
+
+
+class Application(Base):
+    """A job the user decided to apply to, tracked from preparation to submission.
+
+    queued -> preparing -> ready -> opened -> submitted   (or failed / skipped)
+    Only the user moves it to `submitted`: the app never presses Submit.
+    """
+
+    __tablename__ = "applications"
+    __table_args__ = (UniqueConstraint("user_id", "match_id", name="uq_application_user_match"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    match_id: Mapped[int] = mapped_column(ForeignKey("matches.id"), index=True)
+    state: Mapped[str] = mapped_column(String(20), default="queued")
+    note: Mapped[str] = mapped_column(Text, default="")
+    auto: Mapped[bool] = mapped_column(Boolean, default=False)  # queued by the auto-prepare rule
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    match: Mapped["Match"] = relationship()
+
+
+class DailyConfig(Base):
+    """What a user's daily run searches for, and when."""
+
+    __tablename__ = "daily_configs"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    run_at: Mapped[str] = mapped_column(String(5), default="08:00")  # HH:MM in `timezone`
+    timezone: Mapped[str] = mapped_column(String(60), default="Asia/Kolkata")
+    roles: Mapped[str] = mapped_column(String(500), default="")  # comma-separated; "" = from CV
+    cities: Mapped[str] = mapped_column(String(200), default="Bangalore, Hyderabad")
+    company_type: Mapped[str] = mapped_column(String(20), default="product")
+    job_type: Mapped[str] = mapped_column(String(20), default="any")
+    last_date: Mapped[str] = mapped_column(String(10), default="")  # local YYYY-MM-DD
+
+
+class PortalConnection(Base):
+    """A user's own login to a job site. Only the state lives here: the session is
+    in that user's browser folder, and the password is never seen by the app."""
+
+    __tablename__ = "portal_connections"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    portal: Mapped[str] = mapped_column(String(20), primary_key=True)
+    # connecting | connected | login | blocked | error
+    state: Mapped[str] = mapped_column(String(20), default="connecting")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)  # include in the daily run
+    note: Mapped[str] = mapped_column(String(300), default="")
+    last_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ApplySettings(Base):
+    """How applications are prepared for one user."""
+
+    __tablename__ = "apply_settings"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    write_packet: Mapped[bool] = mapped_column(Boolean, default=True)
+    adapt_cv: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    auto_prepare: Mapped[bool] = mapped_column(Boolean, default=False)
+    min_score: Mapped[int] = mapped_column(Integer, default=80)
+    max_per_day: Mapped[int] = mapped_column(Integer, default=5)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    linkedin_url: Mapped[str] = mapped_column(String(300), default="")
+    portfolio_url: Mapped[str] = mapped_column(String(300), default="")

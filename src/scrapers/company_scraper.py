@@ -13,13 +13,13 @@ All functions return the normalized shape documented in free_scraper.py.
 from __future__ import annotations
 
 import concurrent.futures as cf
-import html
 import json
 import re
 
 import requests
 
 from .. import config, gcc_directory
+from ..textclean import plain
 
 HEAD = {"User-Agent": "Mozilla/5.0 (job-hunt-automation)"}
 TIMEOUT = 12
@@ -34,11 +34,14 @@ _TOO_SENIOR = re.compile(
     r"\b(staff|principal|director|vice\s*president|\bvp\b|head\s+of|distinguished|"
     r"fellow|chief|architect|senior\s+manager|sr\.?\s+manager|engineering\s+manager|"
     r"group\s+manager|lead\s+manager)\b", re.I)
-_TAG_RE = re.compile(r"<[^>]+>")
+
+
+# Long enough to keep the requirements, which usually come after the company intro.
+MAX_TEXT = 8000
 
 
 def _strip(text: str) -> str:
-    return html.unescape(_TAG_RE.sub(" ", text or "")).strip()
+    return plain(text)[:MAX_TEXT]
 
 
 def _matches_kw(text: str, keywords: list[str]) -> bool:
@@ -77,14 +80,18 @@ def _get(url: str):
 # Each returns a list of normalized jobs (already city/keyword/seniority filtered).
 
 def _gh(slug: str, name: str, kw: list[str]) -> list[dict]:
-    data = _get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
+    # A board with every description can be tens of MB, so list first and fetch
+    # the text only for the few jobs that match.
+    board = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+    data = _get(board)
     out = []
     for j in (data or {}).get("jobs", []):
         loc = (j.get("location") or {}).get("name", "")
         if _keep(j.get("title", ""), loc, kw):
+            detail = _get(f"{board}/{j.get('id')}") or {}
             out.append({"source": "greenhouse", "title": j.get("title", ""), "company": name,
                         "location": loc, "url": j.get("absolute_url", ""),
-                        "description": _strip(j.get("content", ""))[:2500],
+                        "description": _strip(detail.get("content", "")),
                         "posted": j.get("updated_at", "")})
     return out
 
@@ -97,7 +104,7 @@ def _lever(slug: str, name: str, kw: list[str]) -> list[dict]:
         if _keep(j.get("text", ""), loc, kw):
             out.append({"source": "lever", "title": j.get("text", ""), "company": name,
                         "location": loc, "url": j.get("hostedUrl", ""),
-                        "description": (j.get("descriptionPlain") or "")[:2500], "posted": ""})
+                        "description": _strip(j.get("descriptionPlain", "")), "posted": ""})
     return out
 
 
@@ -109,7 +116,7 @@ def _ashby(slug: str, name: str, kw: list[str]) -> list[dict]:
         if _keep(j.get("title", ""), loc, kw):
             out.append({"source": "ashby", "title": j.get("title", ""), "company": name,
                         "location": loc, "url": j.get("jobUrl", ""),
-                        "description": _strip(j.get("descriptionHtml", ""))[:2500], "posted": ""})
+                        "description": _strip(j.get("descriptionHtml", "")), "posted": ""})
     return out
 
 
@@ -135,7 +142,7 @@ def _recruitee(slug: str, name: str, kw: list[str]) -> list[dict]:
         if _keep(j.get("title", ""), loc, kw):
             out.append({"source": "recruitee", "title": j.get("title", ""), "company": name,
                         "location": loc, "url": j.get("careers_url", ""),
-                        "description": _strip(j.get("description", ""))[:2500], "posted": ""})
+                        "description": _strip(j.get("description", "")), "posted": ""})
     return out
 
 
@@ -221,7 +228,7 @@ def build_ats_map(max_workers: int = 12) -> dict:
 
 # ------------------------------ public API ----------------------------------
 
-def company_boards(keywords: list[str], max_workers: int = 24) -> list[dict]:
+def company_boards(keywords: list[str], max_workers: int = config.SCRAPE_WORKERS) -> list[dict]:
     """Fetch matching jobs from every cached company board (fast, stable)."""
     if not ATS_MAP.exists():
         return _live_probe(keywords, max_workers)

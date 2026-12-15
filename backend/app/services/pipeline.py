@@ -116,23 +116,43 @@ def _passes_job_type(job: dict, job_type: str) -> bool:
     return True
 
 
-def source_jobs(keywords: list[str], location: str, company_type: str = "any") -> list[dict]:
+_CITY_NAMES = {
+    "bangalore": ("bangalore", "bengaluru", "bangaluru"),
+    "hyderabad": ("hyderabad", "hyderbad", "secunderabad"),
+}
+
+
+def _in_cities(job_location: str, cities: list[str]) -> bool:
+    """Company boards return every target city; keep only the ones asked for."""
+    wanted = [n for c in cities for n in _CITY_NAMES.get(
+        "bangalore" if c.lower() in _CITY_NAMES["bangalore"] else c.lower(), ())]
+    return not wanted or any(n in (job_location or "").lower() for n in wanted)
+
+
+def source_jobs(keywords: list[str], location: str, company_type: str = "any",
+                extra: Callable[[list[str], list[str]], list[dict]] | None = None) -> list[dict]:
     """Collect raw jobs across sources, then keep those matching the company type.
 
     GCC sourcing keeps Adzuna's built-in GCC filter; broader segments turn it off
-    so startups / product / service employers can surface too.
+    so startups / product / service employers can surface too. `location` may list
+    several cities. `extra(keywords, cities)` adds the user's connected job sites.
     """
+    cities = [c.strip() for c in location.split(",") if c.strip()]
     raw: list[dict] = []
-    for fn in (
+    sources = [
         lambda: company_scraper.company_boards(keywords),
         lambda: workday.scrape(keywords),
-        lambda: company_scraper.adzuna(keywords, [location], gcc_only=(company_type == "gcc")),
-    ):
+        lambda: company_scraper.adzuna(keywords, cities, gcc_only=(company_type == "gcc")),
+    ]
+    if extra is not None:
+        sources.append(lambda: extra(keywords, cities))
+    for fn in sources:
         try:
             raw += fn()
         except Exception:  # noqa: BLE001 - one source failing shouldn't kill the run
             pass
-    return [j for j in raw if _passes_company(j.get("company", ""), company_type)]
+    return [j for j in raw if _passes_company(j.get("company", ""), company_type)
+            and _in_cities(j.get("location", ""), cities)]
 
 
 def find_and_score(
@@ -143,15 +163,15 @@ def find_and_score(
     on_progress: Callable[[int, int], None] | None = None,
     company_type: str = "any",
     job_type: str = "any",
+    extra: Callable[[list[str], list[str]], list[dict]] | None = None,
 ) -> list[dict]:
     """Scrape jobs for the chosen segment, dedupe, and score with the match engine.
 
     Scoring is deterministic and explainable (no LLM), so every result carries a
     factor `breakdown`. `on_progress(scored, total)` fires after each score.
     """
-    found = source_jobs(keywords, location, company_type)
+    found = source_jobs(keywords, location, company_type, extra)
     found = [j for j in found if _passes_job_type(j, job_type)]
-    found = found[: max(limit * 2, limit)]
 
     seen: set[str] = set()
     jobs: list[dict] = []
@@ -171,6 +191,7 @@ def find_and_score(
             "company": job.get("company", ""),
             "location": job.get("location", "") or location,
             "source": job.get("source", ""),
+            "posted": job.get("posted", "") or "",
             "description": job.get("description", "") or job.get("title", ""),
             "score": result["score"],
             "verdict": result["verdict"],
@@ -181,8 +202,9 @@ def find_and_score(
         if on_progress:
             on_progress(i, total)
 
+    # Cut after scoring, so the best jobs are kept whichever source they came from.
     results.sort(key=lambda r: r["score"], reverse=True)
-    return results
+    return results[: limit * 2]
 
 
 # Application questions we pre-answer (reused from the CLI tailor module).
@@ -208,10 +230,10 @@ def tailor_packet(profile: dict, job: dict, contact: dict) -> dict:
         f"Location: {job.get('location','')}\n"
         f"Description:\n{job.get('description','')[:6000]}\n\n"
         "Write a tailored cover letter, a 2-3 sentence fit pitch, and answer these "
-        "application questions (leave salary/notice/authorization honest and flexible "
-        "if the profile doesn't specify):\n- " + "\n- ".join(_COMMON_QUESTIONS)
+        "application questions, repeating each question exactly:\n- " + "\n- ".join(_COMMON_QUESTIONS)
     )
-    return llm.complete_json(tailor._SYSTEM, user, tailor._SCHEMA, max_tokens=3000)
+    out = llm.complete_json(tailor._SYSTEM, user, tailor._SCHEMA, max_tokens=3000)
+    return {**out, "answers": tailor.with_personal(out.get("answers") or [])}
 
 
 def has_llm_key() -> bool:

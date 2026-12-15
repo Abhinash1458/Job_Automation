@@ -9,9 +9,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+
 from ..database import SessionLocal
 from ..models import Match, MatchRun
-from . import pipeline
+from . import applications, connections, pipeline
 
 
 def run_match_job(
@@ -31,8 +33,12 @@ def run_match_job(
             run.scored = scored
             db.commit()
 
+        # Reading the connected sites takes minutes, so only the daily run does it.
+        extra = connections.reader(run.user_id) if run.kind == "daily" else None
         results = pipeline.find_and_score(
-            profile, keywords, location, limit, on_progress, company_type, job_type)
+            profile, keywords, location, limit, on_progress, company_type, job_type, extra)
+        known = set(db.scalars(select(Match.url).where(Match.user_id == run.user_id)))
+        run.new_jobs = sum(r["url"] not in known for r in results)
 
         for r in results:
             db.add(Match(
@@ -49,11 +55,13 @@ def run_match_job(
                 reasons=json.dumps(r["reasons"]),
                 missing=json.dumps(r["missing"]),
                 breakdown=json.dumps(r.get("breakdown", [])),
+                posted=r.get("posted", "")[:60],
             ))
         run.total = len(results)
         run.scored = len(results)
         run.status = "done"
         run.finished_at = datetime.now(timezone.utc)
+        user_id = run.user_id
         db.commit()
     except Exception as exc:  # noqa: BLE001 - record failure, don't crash the worker
         db.rollback()
@@ -63,5 +71,12 @@ def run_match_job(
             run.error = str(exc)[:2000]
             run.finished_at = datetime.now(timezone.utc)
             db.commit()
+        return
     finally:
         db.close()
+
+    # The search itself is done; a problem here must not mark it as failed.
+    try:
+        applications.auto_prepare(user_id)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[auto-prepare] error: {exc}")

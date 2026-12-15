@@ -1,0 +1,25 @@
+# Never bake secrets or personal data into an image.
+.git
+.github
+.venv
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+!**/.env.example
+**/*.db
+**/*.db.bak*
+backend/uploads
+data/resume
+data/profile.json
+data/drafts
+data/raw
+data/reports
+data/applications
+data/logs
+data/.browser*
+matches
+**/node_modules
+frontend/.next
+frontend/out
+*.pdf

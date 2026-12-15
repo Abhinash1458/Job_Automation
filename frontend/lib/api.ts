@@ -13,6 +13,10 @@ export function clearToken() {
   window.localStorage.removeItem(TOKEN_KEY);
 }
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
 async function handle(res: Response) {
   if (!res.ok) {
     let detail = res.statusText;
@@ -22,7 +26,7 @@ async function handle(res: Response) {
     } catch {
       /* ignore */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new ApiError(typeof detail === "string" ? detail : JSON.stringify(detail), res.status);
   }
   if (res.status === 204) return null;
   return res.json();
@@ -123,9 +127,89 @@ export const api = {
     );
   },
 
+  // --- CV adapted to one job ---
+  async getCv(id: number): Promise<AdaptedCv | null> {
+    return handle(await fetch(`${BASE}/matches/${id}/cv`, { headers: authHeaders() }));
+  },
+  async createCv(id: number): Promise<AdaptedCv> {
+    return handle(await fetch(`${BASE}/matches/${id}/cv`, { method: "POST", headers: authHeaders() }));
+  },
+  async saveCv(
+    id: number,
+    body: { approved: boolean; reorder_on: boolean; changes: { id: string; on: boolean; after: string }[] }
+  ): Promise<AdaptedCv> {
+    return handle(
+      await fetch(`${BASE}/matches/${id}/cv`, {
+        method: "PUT",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    );
+  },
+  async downloadCv(id: number) {
+    const res = await fetch(`${BASE}/matches/${id}/cv.docx`, { headers: authHeaders() });
+    if (!res.ok) await handle(res);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CV_${id}.docx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  },
+
   async listMatches(status?: string) {
     const q = status ? `?status=${status}` : "";
     return handle(await fetch(`${BASE}/matches${q}`, { headers: authHeaders() }));
+  },
+
+  // --- Browse + applications ---
+  async jobs(): Promise<Job[]> {
+    return handle(await fetch(`${BASE}/jobs`, { headers: authHeaders() }));
+  },
+  async addLink(job: { url: string; title: string; company: string; location: string; description: string }): Promise<Job> {
+    return handle(
+      await fetch(`${BASE}/jobs/link`, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(job),
+      })
+    );
+  },
+  async applications(): Promise<{ can_open_browser: boolean; items: Application[] }> {
+    return handle(await fetch(`${BASE}/applications`, { headers: authHeaders() }));
+  },
+  async apply(match_ids: number[]) {
+    return handle(
+      await fetch(`${BASE}/applications`, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ match_ids }),
+      })
+    );
+  },
+  async openApplication(id: number) {
+    return handle(await fetch(`${BASE}/applications/${id}/open`, { method: "POST", headers: authHeaders() }));
+  },
+  async setApplication(id: number, state: "submitted" | "skipped") {
+    return handle(
+      await fetch(`${BASE}/applications/${id}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ state }),
+      })
+    );
+  },
+  async applySettings(): Promise<ApplySettings> {
+    return handle(await fetch(`${BASE}/apply-settings`, { headers: authHeaders() }));
+  },
+  async saveApplySettings(s: ApplySettings): Promise<ApplySettings> {
+    return handle(
+      await fetch(`${BASE}/apply-settings`, {
+        method: "PUT",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify(s),
+      })
+    );
   },
 
   async getReport() {
@@ -158,23 +242,42 @@ export const api = {
     );
   },
 
-  // --- Phase 3: schedule ---
-  async getSchedule() {
-    return handle(await fetch(`${BASE}/schedule`, { headers: authHeaders() }));
+  // --- Daily run + job sites ---
+  async daily(): Promise<Daily> {
+    return handle(await fetch(`${BASE}/daily`, { headers: authHeaders() }));
   },
-  async updateSchedule(enabled: boolean, hour_utc: number) {
+  async saveDaily(c: DailyConfig): Promise<Daily> {
     return handle(
-      await fetch(`${BASE}/schedule`, {
+      await fetch(`${BASE}/daily`, {
         method: "PUT",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled, hour_utc }),
+        body: JSON.stringify(c),
       })
     );
   },
-  async runScheduledNow() {
+  async runDaily(): Promise<Daily> {
+    return handle(await fetch(`${BASE}/daily/run`, { method: "POST", headers: authHeaders() }));
+  },
+  async connections(): Promise<Connections> {
+    return handle(await fetch(`${BASE}/connections`, { headers: authHeaders() }));
+  },
+  async connectSite(portal: string): Promise<Connections> {
+    return handle(await fetch(`${BASE}/connections/${portal}`, { method: "POST", headers: authHeaders() }));
+  },
+  async finishConnect(portal: string): Promise<void> {
+    await handle(await fetch(`${BASE}/connections/${portal}/finish`, { method: "POST", headers: authHeaders() }));
+  },
+  async includeSite(portal: string, enabled: boolean): Promise<Connections> {
     return handle(
-      await fetch(`${BASE}/schedule/run-now`, { method: "POST", headers: authHeaders() })
+      await fetch(`${BASE}/connections/${portal}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      })
     );
+  },
+  async disconnectSite(portal: string): Promise<Connections> {
+    return handle(await fetch(`${BASE}/connections/${portal}`, { method: "DELETE", headers: authHeaders() }));
   },
 };
 
@@ -192,6 +295,51 @@ export type Match = {
   status: string;
 };
 
+export type Job = Match & {
+  days_old: number | null;
+  workplace: string;
+  years_required: number | null;
+  company_kind: string;
+  application_state: string | null;
+};
+
+export type Application = {
+  id: number;
+  match_id: number;
+  state: string;
+  note: string;
+  auto: boolean;
+  title: string;
+  company: string;
+  location: string;
+  url: string;
+  score: number;
+  has_packet: boolean;
+  cv: "" | "draft" | "approved";
+  updated_at: string;
+};
+
+export type AdaptedCv = {
+  approved: boolean;
+  changes: { id: string; where: string; before: string; after: string; on: boolean }[];
+  rejected: { where: string; text: string; why: string }[];
+  reorder_on: boolean;
+  skills_first: string[];
+  gaps: string[];
+  lost: string[];
+};
+
+export type ApplySettings = {
+  write_packet: boolean;
+  adapt_cv: boolean;
+  auto_prepare: boolean;
+  min_score: number;
+  max_per_day: number;
+  phone: string;
+  linkedin_url: string;
+  portfolio_url: string;
+};
+
 export type MatchRun = {
   id: number;
   status: string;
@@ -206,8 +354,10 @@ export type QA = { question: string; answer: string };
 
 export type Factor = { factor: string; score: number; weight: number; detail: string };
 
-export type MatchDetail = Match & {
+export type MatchDetail = Job & {
   description: string;
+  skills_both: string[];
+  skills_job: string[];
   breakdown: Factor[];
   cover_letter: string;
   pitch: string;
@@ -250,4 +400,38 @@ export type Usage = {
 };
 
 export type BillingMe = { plan: string; plan_name: string; plan_expires: string | null; usage: Usage };
-export type Schedule = { enabled: boolean; hour_utc: number; last_run_date: string; scheduling_allowed: boolean };
+
+export type DailyConfig = {
+  enabled: boolean;
+  run_at: string;
+  timezone: string;
+  roles: string;
+  cities: string[];
+  company_type: string;
+  job_type: string;
+};
+
+export type Daily = DailyConfig & {
+  allowed: boolean;
+  has_cv: boolean;
+  roles_from_cv: string[];
+  next_run: string;
+  last_run: { id: number; status: string; error: string; total: number; new_jobs: number; started_at: string } | null;
+};
+
+export type Connections = {
+  available: boolean;
+  items: {
+    portal: string;
+    state: "none" | "connecting" | "connected" | "login" | "blocked" | "error";
+    enabled: boolean;
+    note: string;
+    last_count: number | null;
+    checked_at: string | null;
+  }[];
+};
+
+// The API stores UTC; SQLite drops the zone, so add it back before parsing.
+export function parseTime(t: string) {
+  return new Date(/(Z|[+-]\d\d:\d\d)$/.test(t) ? t : `${t}Z`);
+}

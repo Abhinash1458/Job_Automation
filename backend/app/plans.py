@@ -28,9 +28,9 @@ PLANS: dict[str, Plan] = {
         code="free", name="Free", price_paise=0,
         runs_per_day=2, tailors_per_day=3, scheduling=False,
         features=[
-            "2 job-match runs per day",
-            "3 tailored packets per day",
-            "Career readiness report",
+            "2 searches or daily runs a day",
+            "3 applications prepared a day",
+            "CV readiness report",
             "Application tracker",
         ],
     ),
@@ -38,9 +38,9 @@ PLANS: dict[str, Plan] = {
         code="pro", name="Pro", price_paise=49900,  # ₹499/mo
         runs_per_day=25, tailors_per_day=50, scheduling=True,
         features=[
-            "25 job-match runs per day",
-            "50 tailored packets per day",
-            "Automated daily scheduled runs",
+            "25 searches or daily runs a day",
+            "50 applications prepared a day",
+            "Runs every morning by itself when the app is hosted online (free on your own PC)",
             "Everything in Free",
         ],
     ),

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,11 +17,31 @@ REPORTS_DIR = config.DATA_DIR / "reports"
 MATCHES_DIR = config.ROOT / "matches"
 
 
+_REL_UNITS = {"minute": 0, "hour": 0, "day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def _relative_days(s: str) -> int | None:
+    """Portal-style ages: 'Just now', 'Today', '3 days ago', '30+ days ago', '2 weeks ago'."""
+    low = s.lower()
+    if any(w in low for w in ("just now", "today", "few hours", "just posted")):
+        return 0
+    m = re.search(r"(\d+)\+?\s*(minute|hour|day|week|month|year)s?\s+ago", low)
+    if m:
+        return int(m.group(1)) * _REL_UNITS[m.group(2)]
+    m = re.search(r"\b(a|an|one)\s+(day|week|month|year)\s+ago", low)
+    if m:
+        return _REL_UNITS[m.group(2)]
+    return None
+
+
 def days_old(posted: str) -> int | None:
     """Age of a posting in days from an ISO-ish date string, or None if unknown."""
     if not posted:
         return None
     s = posted.strip().replace("Z", "+00:00")
+    rel = _relative_days(s)
+    if rel is not None:
+        return rel
     for candidate in (s, s[:10]):
         try:
             dt = datetime.fromisoformat(candidate)

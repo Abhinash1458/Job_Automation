@@ -1,143 +1,85 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { motion } from "motion/react";
-import { api } from "@/lib/api";
+import { api, Connections, Daily } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { CHANGED, needsYou, nextRun, SITE } from "@/lib/format";
 import Logo from "./Logo";
 
 const LINKS = [
-  { href: "/dashboard", label: "Matches" },
-  { href: "/tracker", label: "Tracker" },
-  { href: "/report", label: "Report" },
+  { href: "/dashboard", label: "Dashboard" },
+  { href: "/jobs", label: "Jobs" },
+  { href: "/applications", label: "Applications" },
+  { href: "/daily", label: "Daily run" },
+  { href: "/cv", label: "My CV" },
   { href: "/settings", label: "Settings" },
-  { href: "/pricing", label: "Pricing" },
 ];
 
-function initials(name: string, email: string) {
-  const n = (name || "").trim();
-  if (n) return n.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-  return (email[0] || "?").toUpperCase();
+function sitesLine(c: Connections | null) {
+  const names = (state: string) => (c?.items || []).filter((i) => i.state === state).map((i) => SITE[i.portal]).join(", ");
+  if (names("login")) return `Log in again: ${names("login")}`;
+  return names("connected") ? `Connected: ${names("connected")}` : "No job sites connected";
 }
 
 export default function Nav() {
-  const { user, logout } = useAuth();
   const path = usePathname();
-  const [plan, setPlan] = useState<string>("");
-  const [open, setOpen] = useState(false);
-  const [showBar, setShowBar] = useState(true);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const { user, logout } = useAuth();
+  const [waiting, setWaiting] = useState(0);
+  const [daily, setDaily] = useState<Daily | null>(null);
+  const [sites, setSites] = useState<Connections | null>(null);
 
+  const load = useCallback(() => {
+    if (!user) { setWaiting(0); setDaily(null); setSites(null); return; }
+    api.applications().then((a) => setWaiting(a.items.filter((i) => needsYou(i.state)).length)).catch(() => {});
+    api.daily().then(setDaily).catch(() => {});
+    api.connections().then(setSites).catch(() => {});
+  }, [user]);
+  useEffect(() => { load(); }, [load, path]);
   useEffect(() => {
-    api.billingMe().then((b) => setPlan(b.plan_name)).catch(() => {});
-  }, []);
+    window.addEventListener(CHANGED, load);
+    return () => window.removeEventListener(CHANGED, load);
+  }, [load]);
 
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, []);
-
-  const isFree = plan !== "Pro";
+  const links = LINKS.map((l) => ({ ...l, on: path.startsWith(l.href), n: l.href === "/applications" ? waiting : 0 }));
 
   return (
-    <header className="sticky top-0 z-30">
-      {/* Announcement / utility bar */}
-      {showBar && (
-        <div className="relative bg-gradient-to-r from-brand to-brand-2 text-white">
-          <div className="mx-auto flex max-w-5xl items-center justify-center gap-2 px-4 py-1.5 text-center text-xs">
-            <span className="opacity-95">
-              {isFree
-                ? "Now searching Startup, Product, GCC & Service-based roles —"
-                : "You're on Pro — daily auto-runs & 50 tailored packets a day."}
-            </span>
-            {isFree && (
-              <Link href="/pricing" className="font-semibold underline underline-offset-2 hover:opacity-90">
-                Unlock daily auto-runs →
-              </Link>
-            )}
-          </div>
-          <button
-            onClick={() => setShowBar(false)}
-            aria-label="Dismiss"
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-white/70 transition hover:text-white"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      {/* Main nav */}
-      <div className="border-b border-border-soft bg-white/70 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center gap-4 px-4 py-3">
-          <Link href="/dashboard" aria-label="JobHunt home">
-            <Logo />
+    <>
+      <aside className="sticky top-0 hidden h-dvh flex-col bg-side px-3 py-5 lg:flex">
+        <Link href="/dashboard" className="px-2.5 pb-5"><Logo /></Link>
+        <nav aria-label="Main">
+          {links.map((l) => (
+            <Link key={l.href} href={l.href} aria-current={l.on ? "page" : undefined}
+              className={`mb-0.5 flex justify-between rounded-[7px] px-2.5 py-2 font-medium ${l.on ? "bg-panel shadow-[0_0_0_1px_var(--line)]" : "text-muted hover:text-text"}`}>
+              {l.label}
+              {l.n > 0 && <span className="tag tag-warn !px-1.5 !py-0 tabular-nums" aria-label={`${l.n} waiting for you`}>{l.n}</span>}
+            </Link>
+          ))}
+        </nav>
+        {daily && (
+          <Link href="/daily" className="mt-6 block px-2.5 text-[13px] leading-snug text-muted hover:text-text">
+            <span className="block font-semibold text-text">{daily.next_run ? `Next run ${nextRun(daily.next_run, daily.timezone)}` : "Daily run is off"}</span>
+            {sitesLine(sites)}
           </Link>
-
-          <nav className="ml-2 flex flex-1 items-center gap-1 overflow-x-auto">
-            {LINKS.map((l) => {
-              const active = path === l.href || (l.href !== "/dashboard" && path.startsWith(l.href));
-              return (
-                <Link
-                  key={l.href}
-                  href={l.href}
-                  className={`relative whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors ${
-                    active ? "text-text" : "text-muted hover:text-text"
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="nav-active"
-                      className="absolute inset-0 rounded-lg bg-elevated"
-                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    />
-                  )}
-                  <span className="relative z-10">{l.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          {plan && (
-            <span className={`chip ${plan === "Pro" ? "chip-brand" : ""} hidden sm:inline-flex`}>
-              {plan}
-            </span>
-          )}
-
-          <div className="relative" ref={menuRef}>
-            <button
-              onClick={() => setOpen((o) => !o)}
-              className="grid h-9 w-9 place-items-center rounded-full bg-elevated text-sm font-semibold text-text ring-1 ring-border transition hover:ring-brand"
-              aria-label="Account menu"
-            >
-              {user ? initials(user.full_name, user.email) : "?"}
-            </button>
-            {open && (
-              <div className="absolute right-0 mt-2 w-56 overflow-hidden rounded-xl border border-border bg-panel shadow-lift">
-                <div className="border-b border-border-soft px-4 py-3">
-                  <div className="truncate text-sm text-text">{user?.email}</div>
-                  <div className="eyebrow mt-1">{plan || "Free"} plan</div>
-                </div>
-                <Link href="/settings" className="block px-4 py-2.5 text-sm text-muted hover:bg-elevated hover:text-text" onClick={() => setOpen(false)}>
-                  Settings
-                </Link>
-                <Link href="/pricing" className="block px-4 py-2.5 text-sm text-muted hover:bg-elevated hover:text-text" onClick={() => setOpen(false)}>
-                  Plans &amp; billing
-                </Link>
-                <button
-                  onClick={() => { setOpen(false); logout(); }}
-                  className="block w-full px-4 py-2.5 text-left text-sm text-danger hover:bg-elevated"
-                >
-                  Log out
-                </button>
-              </div>
-            )}
-          </div>
+        )}
+        <div className="mt-auto px-2.5 text-[13px]">
+          {user ? (
+            <>
+              <p className="truncate text-muted" title={user.email}>{user.full_name || user.email}</p>
+              <button onClick={logout} className="font-medium hover:underline">Log out</button>
+            </>
+          ) : <Link href="/login" className="link text-[15px]">Sign in</Link>}
         </div>
-      </div>
-    </header>
+      </aside>
+
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-20 flex justify-between border-t px-2 bg-panel pb-[env(safe-area-inset-bottom)] lg:hidden">
+        {links.map((l) => (
+          <Link key={l.href} href={l.href} aria-current={l.on ? "page" : undefined}
+            className={`px-1 py-3.5 text-center text-[11px] font-medium ${l.on ? "text-brand shadow-[inset_0_2px_0_var(--brand)]" : "text-muted"}`}>
+            {l.label}{l.n > 0 && ` (${l.n})`}
+          </Link>
+        ))}
+      </nav>
+    </>
   );
 }

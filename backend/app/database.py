@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -26,6 +27,19 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def get_or_create(db: Session, model, user_id: int):
+    """The user's single settings row. Safe when two requests ask at once."""
+    row = db.get(model, user_id)
+    if row is None:
+        db.add(model(user_id=user_id))
+        try:
+            db.commit()
+        except IntegrityError:  # the other request got there first
+            db.rollback()
+        row = db.get(model, user_id)
+    return row
 
 
 def init_db() -> None:

@@ -4,6 +4,9 @@ Usage:
     python -m src.main parse            # parse your resume -> data/profile.json
     python -m src.main run              # one-off scrape -> match -> tailor -> draft outreach
     python -m src.main daily            # the 6 AM job: GCC jobs -> score -> top 50 -> review report
+    python -m src.main daily --portals  # ...also read Naukri/LinkedIn/Indeed/Foundit/Instahyre
+    python -m src.main portals-login    # one-time: log in to the job portals in a browser
+    python -m src.main portals          # test: read the portals and list what was found
     python -m src.main review           # open today's review report in your browser
     python -m src.main approve 1 3 4    # approve report row numbers for assisted apply
     python -m src.main apply            # open each approved job pre-filled; you submit
@@ -100,10 +103,31 @@ def cmd_run(_args) -> None:
 
 
 def cmd_daily(args) -> None:
-    path = daily.run(fresh=getattr(args, "fresh", False))
+    path = daily.run(fresh=getattr(args, "fresh", False),
+                     portals=True if getattr(args, "portals", False) else None)
     console.print(f"\n[green]Daily run complete.[/] Report:")
     console.print(f"  [cyan]{path}[/]")
     console.print("  or run [bold]python -m src.main review[/]")
+
+
+def cmd_portals_login(args) -> None:
+    from .scrapers import portals
+    portals.login(args.only or None)
+
+
+def cmd_portals(args) -> None:
+    """Read the logged-in portals and print what was found (no scoring)."""
+    from .scrapers import portals
+    jobs = portals.scrape(portals=args.only or None, filter_jobs=not args.all)
+    table = Table(title=f"{len(jobs)} portal jobs")
+    for col in ("source", "title", "company", "location", "posted"):
+        table.add_column(col)
+    for j in jobs:
+        table.add_row(j["source"], j["title"][:50], j["company"][:30], j["location"][:30], j["posted"][:15])
+    console.print(table)
+    out = config.RAW_DIR / f"portals_{_today()}.json"
+    out.write_text(json.dumps(jobs, indent=2, ensure_ascii=False), encoding="utf-8")
+    console.print(f"Saved to [cyan]{out}[/]")
 
 
 def _today() -> str:
@@ -179,6 +203,14 @@ def main() -> None:
     dp = sub.add_parser("daily", help="6 AM job: GCC jobs -> score -> all close matches -> report")
     dp.add_argument("--fresh", action="store_true",
                     help="score every match ignoring the seen-before filter (used in CI)")
+    dp.add_argument("--portals", action="store_true",
+                    help="also read Naukri/LinkedIn/Indeed/Foundit/Instahyre (local, logged-in)")
+    names = ["naukri", "linkedin", "indeed", "foundit", "instahyre"]
+    pl = sub.add_parser("portals-login", help="one-time: log in to job portals in a saved browser")
+    pl.add_argument("only", nargs="*", choices=names, help="limit to these portals")
+    pp = sub.add_parser("portals", help="test: read logged-in portals and list jobs found")
+    pp.add_argument("only", nargs="*", choices=names, help="limit to these portals")
+    pp.add_argument("--all", action="store_true", help="don't apply city/keyword/seniority filter")
     sub.add_parser("review", help="interactive checklist: tick to apply, cross to skip")
     sub.add_parser("report", help="open the static (read-only) HTML report instead")
     ap = sub.add_parser("approve", help="approve report row numbers (CLI alternative to ticking)")
@@ -190,6 +222,7 @@ def main() -> None:
     {
         "parse": cmd_parse, "run": cmd_run, "daily": cmd_daily, "review": cmd_review,
         "report": cmd_report, "approve": cmd_approve, "apply": cmd_apply, "status": cmd_status,
+        "portals-login": cmd_portals_login, "portals": cmd_portals,
     }[args.cmd](args)
 
 

@@ -31,7 +31,7 @@ def _load_seen() -> dict:
     return {}
 
 
-def run(tailor_top: int | None = None, fresh: bool = False) -> str:
+def run(tailor_top: int | None = None, fresh: bool = False, portals: bool | None = None) -> str:
     """Run the daily pipeline.
 
     Surfaces ALL jobs that closely match the resume (score >= MATCH_THRESHOLD),
@@ -68,7 +68,13 @@ def run(tailor_top: int | None = None, fresh: bool = False) -> str:
     _add(workday.scrape(config.JOB_KEYWORDS), "workday")
     # 3) Adzuna aggregator (free key) — India jobs incl. Naukri/LinkedIn/Indeed
     _add(company_scraper.adzuna(config.JOB_KEYWORDS, config.JOB_LOCATIONS), "adzuna")
-    # 3) Apify (only if a token + paid actor is configured)
+    # 4) Logged-in portals (Naukri/LinkedIn/Indeed/Foundit/Instahyre) — local only,
+    #    uses the browser session you saved with `portals-login`.
+    use_portals = config.PORTALS_ENABLED if portals is None else portals
+    if use_portals:
+        from .scrapers import portals as portal_scraper
+        _add(portal_scraper.scrape(config.JOB_KEYWORDS, config.JOB_LOCATIONS), "portals")
+    # 5) Apify (only if a token + paid actor is configured)
     if config.APIFY_TOKEN:
         for loc in config.JOB_LOCATIONS:
             _add(scrape_jobs(config.JOB_KEYWORDS, loc, config.MAX_JOBS_PER_RUN), f"apify {loc}")
