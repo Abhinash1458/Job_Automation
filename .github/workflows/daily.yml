@@ -24,8 +24,8 @@ jobs:
       MATCH_THRESHOLD: "70"
       MAX_JOBS_PER_RUN: "100"
       TAILOR_TOP: "0"
-      FULL_NAME: "Neelapalli Abhinash"
-      EMAIL: "neelapalliabhinash1458@gmail.com"
+      FULL_NAME: ${{ secrets.FULL_NAME }}
+      EMAIL: ${{ secrets.EMAIL }}
 
     steps:
       - uses: actions/checkout@v4
