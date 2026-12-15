@@ -10,7 +10,7 @@ export const STATE_TONE: Record<string, string> = {
 export const PLACE: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" };
 export const KIND: Record<string, string> = { gcc: "GCC", product: "Product company", service: "IT services" };
 export const SITE: Record<string, string> = {
-  naukri: "Naukri", linkedin: "LinkedIn", indeed: "Indeed", foundit: "Foundit", instahyre: "Instahyre",
+  naukri: "Naukri", linkedin: "LinkedIn", indeed: "Indeed", foundit: "Foundit", instahyre: "Instahyre", talent500: "Talent500",
 };
 
 // Where a job was found. Career pages are stored under their software's name.
@@ -50,6 +50,13 @@ export function nextRun(next: string, tz: string) {
   const on = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: tz });
   const word = day === on(Date.now()) ? "today" : day === on(Date.now() + 86400000) ? "tomorrow" : day;
   return `${word} at ${time}`;
+}
+
+// Browsers may say Asia/Calcutta for Asia/Kolkata. Same clock all year, same zone.
+export function sameZone(a: string, b: string) {
+  const clock = (tz: string) => [0, 182].map((d) =>
+    new Date(Date.UTC(2026, 0, 1 + d)).toLocaleString("en", { timeZone: tz })).join();
+  try { return clock(a) === clock(b); } catch { return false; }
 }
 
 // Tells the side menu that its counts may be out of date.

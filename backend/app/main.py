@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .database import init_db
-from .routers import applications, auth, billing, cv, daily, matches, profile, report
+from .routers import applications, auth, billing, cv, daily, extension, matches, profile, report
 from .services import applications as application_service
 from .services import pipeline
 from .services.queue import worker_backend
@@ -67,3 +67,4 @@ app.include_router(cv.router)
 app.include_router(report.router)
 app.include_router(billing.router)
 app.include_router(daily.router)
+app.include_router(extension.router)

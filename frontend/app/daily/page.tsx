@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { api, Daily, DailyConfig, parseTime } from "@/lib/api";
-import { changed, nextRun } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { extension } from "@/lib/extension";
+import { changed, nextRun, sameZone } from "@/lib/format";
 import ApplySettingsForm from "@/components/ApplySettingsForm";
 import JobSites from "@/components/JobSites";
 import { Page, Section } from "@/components/Page";
@@ -17,6 +19,7 @@ const toForm = (d: Daily): DailyConfig => ({
 });
 
 export default function DailyPage() {
+  const { user } = useAuth();
   const [d, setD] = useState<Daily | null>(null);
   const [f, setF] = useState<DailyConfig | null>(null);
   const [busy, setBusy] = useState("");
@@ -27,7 +30,7 @@ export default function DailyPage() {
     api.daily().then((r) => {
       // First visit: suggest this computer's own time zone.
       const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      setD(r); setF({ ...toForm(r), timezone: r.enabled || !here ? r.timezone : here });
+      setD(r); setF({ ...toForm(r), timezone: r.enabled || !here || sameZone(here, r.timezone) ? r.timezone : here });
     }).catch((e) => setError(e.message));
   }, []);
 
@@ -70,14 +73,20 @@ export default function DailyPage() {
             {running ? "Running now" : !run ? "No runs yet" : run.status === "error" ? "The last run failed" : `${run.new_jobs} new job${run.new_jobs === 1 ? "" : "s"}`}
           </h2>
           <p>
-            {running ? "Reading company career pages and your connected sites. Browser windows will open and close by themselves; leave them be."
+            {running ? (d.hosted ? "Reading company career pages. This takes about a minute."
+                : "Reading company career pages and your connected sites. Browser windows will open and close by themselves; leave them be.")
               : run ? `${parseTime(run.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}. ${run.status === "error" ? run.error : `${run.total} matching job${run.total === 1 ? "" : "s"} in all.`}`
               : "Press Run now to try it."}
           </p>
+          {!d.allowed && <p className="mt-1">Daily runs are part of Pro. <Link href="/pricing" className="link">Switch to Pro</Link> to use Run now.</p>}
+          {d.allowed && d.has_cv && dirty && !running && <p className="mt-1">Press Save below first, then Run now.</p>}
         </div>
         <div className="flex gap-2">
           <button disabled={!!busy || running || dirty || !d.has_cv || !d.allowed} title={dirty ? "Save your changes first" : undefined}
-            onClick={() => act("run", async () => setD(await api.runDaily()))} className="btn btn-primary">
+            onClick={() => act("run", async () => {
+              setD(await api.runDaily());
+              if (d.hosted && user) await extension.read(user.id);
+            })} className="btn btn-primary">
             {running ? "Running…" : "Run now"}
           </button>
           {run?.status === "done" && <Link href="/jobs" className="btn bg-panel hover:bg-hover">See jobs</Link>}
@@ -89,10 +98,13 @@ export default function DailyPage() {
         <JobSites refresh={`${run?.id}-${run?.status}`} />
       </Section>
 
-      <Section id="time" title="Time and search" hint="The app has to be running at that time. If your PC was off, the run starts as soon as the app does.">
+      <Section id="time" title="Time and search" hint={d.hosted
+        ? "Your browser has to be open at that time to read the job sites. If it was closed, they are read as soon as you open it."
+        : "The app has to be running at that time. If your PC was off, the run starts as soon as the app does."}>
         <form aria-label="Time and search" className="space-y-5" onSubmit={(e) => {
           e.preventDefault();
-          act("save", async () => { const r = await api.saveDaily(f); setD(r); setF(toForm(r)); setMsg("Saved."); changed(); });
+          act("save", async () => { const r = await api.saveDaily(f); setD(r); setF(toForm(r)); setMsg("Saved."); changed();
+            if (r.hosted && user) extension.refresh(user.id).catch(() => {}); });
         }}>
           {!d.allowed && <p className="text-muted">Daily runs are part of Pro. <Link href="/pricing" className="link">See plans</Link></p>}
           <label className="flex w-fit cursor-pointer items-center gap-2 font-medium">

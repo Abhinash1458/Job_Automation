@@ -205,7 +205,7 @@ def main() -> None:
                     help="score every match ignoring the seen-before filter (used in CI)")
     dp.add_argument("--portals", action="store_true",
                     help="also read Naukri/LinkedIn/Indeed/Foundit/Instahyre (local, logged-in)")
-    names = ["naukri", "linkedin", "indeed", "foundit", "instahyre"]
+    names = ["naukri", "linkedin", "indeed", "foundit", "instahyre", "talent500"]
     pl = sub.add_parser("portals-login", help="one-time: log in to job portals in a saved browser")
     pl.add_argument("only", nargs="*", choices=names, help="limit to these portals")
     pp = sub.add_parser("portals", help="test: read logged-in portals and list jobs found")

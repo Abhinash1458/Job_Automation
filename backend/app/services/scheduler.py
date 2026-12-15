@@ -44,6 +44,16 @@ def next_run(c: DailyConfig) -> str:
     return f"{day.isoformat()} {c.run_at}"
 
 
+def next_run_at(c: DailyConfig) -> datetime | None:
+    """The same as a moment in time. In the past if today's run is still due."""
+    text = next_run(c)
+    return datetime.strptime(text, "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(c.timezone)) if text else None
+
+
+def keywords_for(c: DailyConfig, profile: dict) -> list[str]:
+    return [r.strip() for r in c.roles.split(",") if r.strip()] or pipeline.default_keywords(profile)
+
+
 def active_run(db, user_id: int) -> MatchRun | None:
     return db.scalar(select(MatchRun).where(
         MatchRun.user_id == user_id, MatchRun.kind == "daily",
@@ -60,7 +70,7 @@ def start_run_for_user(db, user: User) -> MatchRun | None:
     from src import config as src_config
 
     c = get_config(db, user.id)
-    keywords = [r.strip() for r in c.roles.split(",") if r.strip()] or pipeline.default_keywords(profile)
+    keywords = keywords_for(c, profile)
     run = MatchRun(user_id=user.id, keywords=", ".join(keywords)[:500], location=c.cities,
                    status="pending", kind="daily")
     db.add(run)

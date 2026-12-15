@@ -90,7 +90,7 @@ class MatchRun(Base):
     total: Mapped[int] = mapped_column(Integer, default=0)
     scored: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(Text, default="")
-    kind: Mapped[str] = mapped_column(String(10), default="search", server_default="search")  # search|daily
+    kind: Mapped[str] = mapped_column(String(10), default="search", server_default="search")  # search|daily|sites
     new_jobs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # not seen before
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -176,7 +176,8 @@ class DailyConfig(Base):
 
 class PortalConnection(Base):
     """A user's own login to a job site. Only the state lives here: the session is
-    in that user's browser folder, and the password is never seen by the app."""
+    in that user's browser (the extension) or browser folder (LOCAL_MODE), and the
+    password is never seen by the app."""
 
     __tablename__ = "portal_connections"
 

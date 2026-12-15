@@ -100,7 +100,8 @@ def list_matches(
 @router.get("/runs/latest", response_model=MatchRunOut | None)
 def latest_run(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return db.scalar(
-        select(MatchRun).where(MatchRun.user_id == user.id, MatchRun.status != "manual")
+        select(MatchRun).where(MatchRun.user_id == user.id, MatchRun.status != "manual",
+                               MatchRun.kind != "sites")
         .order_by(MatchRun.id.desc())
     )
 

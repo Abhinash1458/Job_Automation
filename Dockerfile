@@ -15,8 +15,10 @@ COPY backend/requirements.txt backend/requirements-pipeline.txt ./backend/
 RUN pip install -r backend/requirements.txt -r backend/requirements-pipeline.txt "psycopg[binary]"
 COPY src ./src
 COPY data ./data
+COPY extension ./extension
 COPY backend ./backend
 COPY --from=web /web/out ./site
+RUN python -c "import shutil; shutil.make_archive('site/jobhunt-extension', 'zip', 'extension')"
 # The free host gives 512 MB: fewer downloads at once, and less memory held back.
 ENV SITE_DIR=/app/site SCRAPE_WORKERS=6 MALLOC_ARENA_MAX=2
 WORKDIR /app/backend

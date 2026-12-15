@@ -68,7 +68,8 @@ Open <http://localhost:3000>, register, upload a CV, click **Find matches**.
 | GET | `/billing/plans` · `/billing/me` | Plans & current subscription/usage |
 | POST | `/billing/checkout` · `/billing/confirm` · `/billing/webhook` | Razorpay upgrade flow (mock without keys) |
 | GET/PUT | `/daily` · POST `/daily/run` | Daily run: time, roles, cities (Pro when hosted) |
-| GET/POST | `/connections` · `/connections/{site}` | Job-site logins (only on your own PC) |
+| GET/POST | `/connections` · `/connections/{site}` | Job-site logins |
+| GET/POST | `/extension/token` · `/plan` · `/state` · `/jobs` | Used by the browser extension (own limited key) |
 
 ## Phase 3 — SaaS operations (done)
 
@@ -98,8 +99,14 @@ and the API at `/api`. [`render.yaml`](../render.yaml) describes it to Render.
 3. Enter `DATABASE_URL` (from Neon), `GROQ_API_KEY`, and `ALLOWED_EMAILS` (who may register;
    if empty, anyone can sign up and use your key).
 
-The free service sleeps when idle, and job-site logins (Naukri, LinkedIn, Indeed, Foundit,
-Instahyre) and form filling work only when the app runs on your own PC.
+The free service sleeps when idle, and form filling works only when the app runs on your own PC.
+
+Job sites (Naukri, LinkedIn, Indeed, Foundit, Instahyre, Talent500) are read by a browser
+extension ([`extension/`](../extension)) in each user's own logged-in browser. The Daily run page
+offers it for download with the steps. It works only for the address in
+[`manifest.json`](../extension/manifest.json), so change that (two places) if you host the app
+elsewhere. Page addresses and selectors come from
+[`portals.py`](../src/scrapers/portals.py) through the API, so fixing them needs no new extension.
 
 ### Run the full stack (Docker)
 

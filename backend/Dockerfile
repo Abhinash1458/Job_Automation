@@ -20,6 +20,7 @@ RUN pip install -r backend/requirements.txt -r backend/requirements-pipeline.txt
 # App code + the pipeline it wraps + the non-personal data files it reads.
 COPY src ./src
 COPY data ./data
+COPY extension ./extension
 COPY backend ./backend
 
 WORKDIR /app/backend

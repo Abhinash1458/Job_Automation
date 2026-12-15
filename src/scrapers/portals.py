@@ -1,4 +1,4 @@
-"""Logged-in job-portal scraper: Naukri, LinkedIn, Indeed, Foundit, Instahyre.
+"""Logged-in job-portal scraper: Naukri, LinkedIn, Indeed, Foundit, Instahyre, Talent500.
 
 How it works
 ------------
@@ -19,7 +19,9 @@ How it works
   we never try to solve or avoid it.
 
 Runs only on your own PC (needs the saved login + a visible browser) — it is
-skipped automatically in GitHub Actions.
+skipped automatically in GitHub Actions. On the hosted app the browser extension
+(extension/) reads the same pages in each user's own browser, with the page list
+and selectors from here.
 
 Returns the normalized job shape used everywhere else:
     {title, company, location, url, description, posted, source}
@@ -35,12 +37,14 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit, parse_qs
 
 from .. import config
+from ..report import days_old
 from .company_scraper import _keep
 
 PROFILE_DIR = config.DATA_DIR / ".browser_portals"
 DEBUG_DIR = config.DATA_DIR / "logs"
+MAX_AGE_DAYS = 45
 
-ALL_PORTALS = ("naukri", "linkedin", "indeed", "foundit", "instahyre")
+ALL_PORTALS = ("naukri", "linkedin", "indeed", "foundit", "instahyre", "talent500")
 
 LOGIN_URLS = {
     "naukri": "https://www.naukri.com/nlogin/login",
@@ -48,6 +52,7 @@ LOGIN_URLS = {
     "indeed": "https://secure.indeed.com/auth?hl=en_IN",
     "foundit": "https://www.foundit.in/rio/login",
     "instahyre": "https://www.instahyre.com/login/",
+    "talent500": "https://talent500.com/auth/signin/",
 }
 
 # Signs that the saved session is gone and the site bounced us to a login wall.
@@ -116,53 +121,12 @@ SITES: dict[str, dict] = {
         "link": "a[href*='/job-']",
         "link_re": r"instahyre\.com/job-\d+",
     },
+    "talent500": {"card": "[class*='CardContainer'] [id='job-title']", "react_prop": "jobsData"},
 }
 
-# Browser-side extraction. Returns [{title, company, location, posted, href, text, jobid}].
-_EXTRACT_JS = r"""
-(cfg) => {
-  const txt = (el) => (el ? (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim() : "");
-  const first = (root, sels) => {
-    for (const s of sels || []) {
-      try {
-        for (const el of root.querySelectorAll(s)) {
-          const t = el.getAttribute && el.getAttribute("title") && s.includes("[title]")
-                    ? el.getAttribute("title") : txt(el);
-          if (t) return t;
-        }
-      } catch (e) {}
-    }
-    return "";
-  };
-  const linkRe = new RegExp(cfg.link_re, "i");
-  const out = [];
-  let cards = [];
-  try { cards = Array.from(document.querySelectorAll(cfg.card)); } catch (e) {}
-  for (const c of cards) {
-    let a = null;
-    try { a = c.querySelector(cfg.link); } catch (e) {}
-    if (!a) a = Array.from(c.querySelectorAll("a[href]")).find(x => linkRe.test(x.href)) || null;
-    const jobid = c.getAttribute("data-occludable-job-id") || c.getAttribute("data-job-id")
-               || (a && a.getAttribute("data-jk")) || "";
-    out.push({
-      title: first(c, cfg.title), company: first(c, cfg.company),
-      location: first(c, cfg.location), posted: first(c, cfg.posted),
-      href: a ? a.href : "", jobid, text: txt(c).slice(0, 700),
-    });
-  }
-  if (out.length) return {mode: "cards", jobs: out};
-  // Fallback: bare job links (title only; company may be missing).
-  const seen = new Set();
-  for (const a of document.querySelectorAll("a[href]")) {
-    if (!linkRe.test(a.href) || seen.has(a.href)) continue;
-    seen.add(a.href);
-    const card = a.closest("li, article, div[class*='card'], div[class*='tuple']") || a;
-    out.push({title: txt(a), company: "", location: "", posted: "", href: a.href,
-              jobid: "", text: txt(card).slice(0, 700)});
-  }
-  return {mode: "links", jobs: out};
-}
-"""
+# Runs in the page. The browser extension uses the same file.
+_EXTRACT_JS = "(cfg) => {" + (config.ROOT / "extension" / "extract.js").read_text(encoding="utf-8") \
+    + "\nreturn extractJobs(cfg); }"
 
 
 # ------------------------------ helpers -----------------------------------
@@ -215,6 +179,8 @@ def search_urls(portal: str, keywords: list[str], cities: list[str]) -> list[str
                 urls.append(f"https://in.indeed.com/jobs?q={q}&l={quote(name)}&fromage=14")
             elif portal == "foundit":
                 urls.append(f"https://www.foundit.in/srp/results?query={q}&locations={quote(name)}")
+            elif portal == "talent500":
+                urls.append(f"https://talent500.com/joblist/?search_term={q}&location={quote(name)}&offset=0&limit=20")
     return urls
 
 
@@ -250,6 +216,12 @@ def _normalize(portal: str, raw: dict) -> dict | None:
         "url": url, "description": raw.get("text", ""), "posted": raw.get("posted", "").strip(),
         "source": portal,
     }
+
+
+def fits(job: dict, keywords: list[str]) -> bool:
+    """Right title, city and level, and not an old posting that was left open."""
+    age = days_old(job["posted"])
+    return _keep(job["title"], job["location"], keywords) and (age is None or age <= MAX_AGE_DAYS)
 
 
 def _pause(lo: float = 4.0, hi: float = 9.0) -> None:
@@ -381,7 +353,7 @@ def _scrape_one(page, portal: str, urls: list[str], keywords: list[str],
             if not job or job["url"] in seen:
                 continue
             seen.add(job["url"])
-            if not filter_jobs or _keep(job["title"], job["location"], keywords):
+            if not filter_jobs or fits(job, keywords):
                 jobs.append(job)
         _pause()
     print(f"      {portal}: {len(seen)} read, {len(jobs)} kept (city/keyword/seniority)")

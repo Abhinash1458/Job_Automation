@@ -24,6 +24,7 @@ def runs_today(db: Session, user_id: int) -> int:
         select(func.count(MatchRun.id)).where(
             MatchRun.user_id == user_id, MatchRun.created_at >= start,
             MatchRun.status != "manual",  # holder for hand-added links, not a search
+            MatchRun.kind != "sites",  # jobs sent by the extension, part of a daily run
         )
     ) or 0
 

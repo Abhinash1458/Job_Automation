@@ -16,6 +16,23 @@ from ..models import Match, MatchRun
 from . import applications, connections, pipeline
 
 
+def save_results(db, run: MatchRun, results: list[dict]) -> None:
+    """Add the scored jobs to a run and mark it done. The caller commits."""
+    known = set(db.scalars(select(Match.url).where(Match.user_id == run.user_id)))
+    run.new_jobs = sum(r["url"] not in known for r in results)
+    for r in results:
+        db.add(Match(
+            run_id=run.id, user_id=run.user_id, url=r["url"][:1024], title=r["title"][:500],
+            company=r["company"][:300], location=r["location"][:300], source=r["source"],
+            description=r.get("description", ""), score=r["score"], verdict=r["verdict"],
+            reasons=json.dumps(r["reasons"]), missing=json.dumps(r["missing"]),
+            breakdown=json.dumps(r.get("breakdown", [])), posted=r.get("posted", "")[:60],
+        ))
+    run.total = run.scored = len(results)
+    run.status = "done"
+    run.finished_at = datetime.now(timezone.utc)
+
+
 def run_match_job(
     run_id: int, profile: dict, keywords: list[str], location: str, limit: int,
     company_type: str = "any", job_type: str = "any",
@@ -37,30 +54,7 @@ def run_match_job(
         extra = connections.reader(run.user_id) if run.kind == "daily" else None
         results = pipeline.find_and_score(
             profile, keywords, location, limit, on_progress, company_type, job_type, extra)
-        known = set(db.scalars(select(Match.url).where(Match.user_id == run.user_id)))
-        run.new_jobs = sum(r["url"] not in known for r in results)
-
-        for r in results:
-            db.add(Match(
-                run_id=run.id,
-                user_id=run.user_id,
-                url=r["url"],
-                title=r["title"],
-                company=r["company"],
-                location=r["location"],
-                source=r["source"],
-                description=r.get("description", ""),
-                score=r["score"],
-                verdict=r["verdict"],
-                reasons=json.dumps(r["reasons"]),
-                missing=json.dumps(r["missing"]),
-                breakdown=json.dumps(r.get("breakdown", [])),
-                posted=r.get("posted", "")[:60],
-            ))
-        run.total = len(results)
-        run.scored = len(results)
-        run.status = "done"
-        run.finished_at = datetime.now(timezone.utc)
+        save_results(db, run, results)
         user_id = run.user_id
         db.commit()
     except Exception as exc:  # noqa: BLE001 - record failure, don't crash the worker

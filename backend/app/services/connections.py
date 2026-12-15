@@ -1,4 +1,4 @@
-"""A user's own logins to job sites (LOCAL_MODE).
+"""A user's own logins to job sites (LOCAL_MODE). Hosted, see extension.py.
 
 Connect opens the site's real login page in a visible browser; the user signs in
 there. We keep that browser folder (the session), one per user and site, and
@@ -23,6 +23,7 @@ from src.scrapers import portals  # noqa: E402
 
 PORTALS = portals.ALL_PORTALS
 LOGIN_MINUTES = 10
+SEARCHES = 4  # roles searched per site; each one is a page load per city
 
 _lock = threading.Lock()
 _busy: dict[tuple[int, str], threading.Event] = {}  # open login windows -> "I'm done"
@@ -158,7 +159,7 @@ def reader(user_id: int):
             try:
                 jobs += portals.scrape(
                     keywords, cities, [portal], profile_root=root(user_id),
-                    search_for=keywords[:4],  # each one is a page load per city
+                    search_for=keywords[:SEARCHES],
                     on_result=lambda name, state, note, kept: _save(
                         user_id, name, "connected" if state == "ok" else state, note, kept))
             finally:

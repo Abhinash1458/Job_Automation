@@ -19,7 +19,7 @@ from ..services import connections, pipeline, scheduler, usage
 
 router = APIRouter(tags=["daily"])
 
-Portal = Literal["naukri", "linkedin", "indeed", "foundit", "instahyre"]
+Portal = Literal["naukri", "linkedin", "indeed", "foundit", "instahyre", "talent500"]
 
 
 class DailyIn(BaseModel):
@@ -52,6 +52,7 @@ class RunOut(BaseModel):
 
 class DailyOut(DailyIn):
     allowed: bool
+    hosted: bool
     has_cv: bool
     roles_from_cv: list[str]
     next_run: str
@@ -68,7 +69,7 @@ class ConnectionOut(BaseModel):
 
 
 class ConnectionList(BaseModel):
-    available: bool          # only when the app runs on the user's own PC
+    via: Literal["window", "extension"]  # a browser window on this PC, or the user's own browser
     items: list[ConnectionOut]
 
 
@@ -84,7 +85,8 @@ def _daily(db: Session, user: User) -> DailyOut:
     return DailyOut(
         enabled=c.enabled, run_at=c.run_at, timezone=c.timezone, roles=c.roles,
         cities=[x.strip() for x in c.cities.split(",")], company_type=c.company_type,
-        job_type=c.job_type, allowed=usage.can_schedule(user.plan), has_cv=p is not None,
+        job_type=c.job_type, allowed=usage.can_schedule(user.plan),
+        hosted=not settings.local_mode, has_cv=p is not None,
         roles_from_cv=pipeline.default_keywords(json.loads(p.data or "{}")) if p else [],
         next_run=scheduler.next_run(c),
         last_run=RunOut(id=run.id, status=run.status, error=run.error, total=run.total,
@@ -95,18 +97,12 @@ def _daily(db: Session, user: User) -> DailyOut:
 def _list(db: Session, user_id: int) -> ConnectionList:
     rows = {c.portal: c for c in db.scalars(
         select(PortalConnection).where(PortalConnection.user_id == user_id))}
-    return ConnectionList(available=settings.local_mode, items=[
+    return ConnectionList(via="window" if settings.local_mode else "extension", items=[
         ConnectionOut(portal=p, state=c.state, enabled=c.enabled, note=c.note,
                       last_count=c.last_count, checked_at=c.checked_at)
         if (c := rows.get(p)) else
         ConnectionOut(portal=p, state="none", enabled=False, note="", last_count=None, checked_at=None)
         for p in connections.PORTALS])
-
-
-def _require_local() -> None:
-    if not settings.local_mode:
-        raise HTTPException(status_code=409,
-                            detail="Job sites can only be connected when the app runs on your own PC.")
 
 
 @router.get("/daily", response_model=DailyOut)
@@ -150,8 +146,8 @@ def list_connections(user: User = Depends(get_current_user), db: Session = Depen
 
 @router.post("/connections/{portal}", response_model=ConnectionList, status_code=202)
 def connect(portal: Portal, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Open the site's login page in a browser window on this PC."""
-    _require_local()
+    """Open the site's login page in a browser window on this PC. When hosted, the
+    extension opens it in the user's browser and reports back (routers/extension.py)."""
     c = db.get(PortalConnection, (user.id, portal))
     if c is None:
         c = PortalConnection(user_id=user.id, portal=portal)
@@ -159,6 +155,8 @@ def connect(portal: Portal, user: User = Depends(get_current_user), db: Session 
     before = (c.state, c.note)
     c.state, c.note = "connecting", ""
     db.commit()  # first, so the window's own result can't be overwritten
+    if not settings.local_mode:
+        return _list(db, user.id)
     try:
         connections.connect(user.id, portal)
     except connections.Busy:
@@ -189,10 +187,11 @@ def include(portal: Portal, req: Include, user: User = Depends(get_current_user)
 
 @router.delete("/connections/{portal}", response_model=ConnectionList)
 def disconnect(portal: Portal, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Forget the login: deletes the saved browser session from this PC."""
-    _require_local()
+    """Forget the login: deletes the saved browser session from this PC. When
+    hosted there is none; the user's browser just isn't used for this site any more."""
     try:
-        connections.disconnect(user.id, portal)
+        if settings.local_mode:
+            connections.disconnect(user.id, portal)
     except connections.Busy:
         raise HTTPException(status_code=409, detail="This site is in use right now. Try again in a few minutes.")
     except OSError:

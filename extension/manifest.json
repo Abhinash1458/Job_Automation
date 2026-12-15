@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "JobHunt job sites",
+  "version": "1.0.0",
+  "description": "Connects your own job site accounts to JobHunt. Reads matching jobs; never applies or sends messages.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "alarms", "scripting"],
+  "host_permissions": [
+    "https://jobhunt-nhkc.onrender.com/*",
+    "https://*.naukri.com/*",
+    "https://*.linkedin.com/*",
+    "https://*.indeed.com/*",
+    "https://*.foundit.in/*",
+    "https://*.instahyre.com/*",
+    "https://*.talent500.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    { "matches": ["https://jobhunt-nhkc.onrender.com/*"], "js": ["bridge.js"], "run_at": "document_start" }
+  ],
+  "action": { "default_title": "Open JobHunt" },
+  "icons": { "48": "icon48.png", "128": "icon128.png" }
+}

@@ -264,6 +264,9 @@ export const api = {
   async connectSite(portal: string): Promise<Connections> {
     return handle(await fetch(`${BASE}/connections/${portal}`, { method: "POST", headers: authHeaders() }));
   },
+  async extensionToken(): Promise<{ token: string }> {
+    return handle(await fetch(`${BASE}/extension/token`, { method: "POST", headers: authHeaders() }));
+  },
   async finishConnect(portal: string): Promise<void> {
     await handle(await fetch(`${BASE}/connections/${portal}/finish`, { method: "POST", headers: authHeaders() }));
   },
@@ -413,6 +416,7 @@ export type DailyConfig = {
 
 export type Daily = DailyConfig & {
   allowed: boolean;
+  hosted: boolean;
   has_cv: boolean;
   roles_from_cv: string[];
   next_run: string;
@@ -420,7 +424,7 @@ export type Daily = DailyConfig & {
 };
 
 export type Connections = {
-  available: boolean;
+  via: "window" | "extension";
   items: {
     portal: string;
     state: "none" | "connecting" | "connected" | "login" | "blocked" | "error";

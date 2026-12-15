@@ -135,7 +135,7 @@ function Steps({ cv, jobs, sites, daily }: { cv: boolean; jobs: boolean; sites: 
   const steps = [
     { done: cv, title: "Upload your CV", why: "Every job is scored against it.", go: "Upload CV", href: "/cv" },
     { done: jobs, title: "Find your first jobs", why: "Choose a role and city, then search.", go: "Find jobs", href: "/jobs?find=1" },
-    { done: sites, title: "Connect your job sites", why: "Naukri, LinkedIn, Indeed, Foundit or Instahyre, with your own accounts.", go: "Connect", href: "/daily" },
+    { done: sites, title: "Connect your job sites", why: "Naukri, LinkedIn, Indeed, Foundit, Instahyre or Talent500, with your own accounts.", go: "Connect", href: "/daily" },
     { done: daily, title: "Turn on the daily run", why: "New jobs every morning at 8:00, or a time you pick.", go: "Turn on", href: "/daily#time" },
   ];
   const next = steps.findIndex((s) => !s.done);

@@ -151,7 +151,11 @@ def source_jobs(keywords: list[str], location: str, company_type: str = "any",
             raw += fn()
         except Exception:  # noqa: BLE001 - one source failing shouldn't kill the run
             pass
-    return [j for j in raw if _passes_company(j.get("company", ""), company_type)
+    return wanted(raw, cities, company_type)
+
+
+def wanted(jobs: list[dict], cities: list[str], company_type: str) -> list[dict]:
+    return [j for j in jobs if _passes_company(j.get("company", ""), company_type)
             and _in_cities(j.get("location", ""), cities)]
 
 
@@ -171,6 +175,19 @@ def find_and_score(
     factor `breakdown`. `on_progress(scored, total)` fires after each score.
     """
     found = source_jobs(keywords, location, company_type, extra)
+    return rank(profile, found, location, limit, on_progress, company_type, job_type)
+
+
+def rank(
+    profile: dict,
+    found: list[dict],
+    location: str,
+    limit: int,
+    on_progress: Callable[[int, int], None] | None = None,
+    company_type: str = "any",
+    job_type: str = "any",
+) -> list[dict]:
+    """Dedupe and score jobs already collected; best first."""
     found = [j for j in found if _passes_job_type(j, job_type)]
 
     seen: set[str] = set()

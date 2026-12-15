@@ -19,6 +19,7 @@ from .database import get_db
 from .models import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
+EXTENSION_DAYS = 180
 
 
 def _to_bytes(raw: str) -> bytes:
@@ -43,9 +44,22 @@ def create_access_token(user_id: int) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def get_current_user(
-    token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)
-) -> User:
+def create_extension_token(user_id: int) -> str:
+    """For the browser extension: lasts longer, but opens only /extension."""
+    expire = datetime.now(timezone.utc) + timedelta(days=EXTENSION_DAYS)
+    payload = {"sub": str(user_id), "exp": expire, "scope": "extension"}
+    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    return _user(token, db, None)
+
+
+def get_extension_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+    return _user(token, db, "extension")
+
+
+def _user(token: str, db: Session, scope: str | None) -> User:
     creds_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -54,6 +68,8 @@ def get_current_user(
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
         user_id = int(payload.get("sub"))
+        if payload.get("scope") != scope:
+            raise creds_error
     except (JWTError, TypeError, ValueError):
         raise creds_error
     user = db.get(User, user_id)
